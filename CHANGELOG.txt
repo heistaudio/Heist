@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+10.79  (5 December 2026)
+
+- Song: the loop follows the host's loop as you drag it. It used to catch up only about twice a second while the
+  transport was stopped, so it jumped.
+- Song: Follow playback cursor turns the page again as the playhead reaches the right edge (10.78's sliding view
+  is undone).
+- Browser: the preview volume slider runs from the stop button to the right edge of the file list, with or without
+  the folder tree showing (hiding the tree left it short). Its track is one colour either side of the handle, and
+  the track and handle are checked to read on every skin.
+
 10.78  (5 December 2026)
 
 - Song: Follow playback cursor now slides the view along under the playhead instead of turning the page. The

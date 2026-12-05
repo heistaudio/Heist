@@ -854,6 +854,24 @@ static u32 PanelAt(Canvas& cv, int x, int y) {
   return StyleUnmap(cv.pixelAt(x, y));
 }
 
+// 10.79: a slider's track and handle that read on the panel under them in every skin - the skin's own pair when it
+//   does (the classic #4D4D4D on its #989898, as designed), else the track toned off the panel and a dark or light handle
+static double InkLum(u32 c) {
+  auto ch = [](u32 v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); };
+  return 0.2126 * ch((c >> 16) & 255) + 0.7152 * ch((c >> 8) & 255) + 0.0722 * ch(c & 255);
+}
+static double InkContrast(u32 a, u32 b) { double x = InkLum(StyleMap(a)), y = InkLum(StyleMap(b)); return (Max(x, y) + 0.05) / (Min(x, y) + 0.05); }   // (as shown: the skin's colour map applied)
+static void SliderInk(u32 bg, u32* track, u32* knob) {
+  const bool lightBg = InkLum(StyleMap(bg)) > 0.18;
+  const u32 to = lightBg ? 0xFF000000 : 0xFFFFFFFF;
+  if (InkContrast(*track, bg) < 2.0)
+    for (float k = 0.2f; k <= 1.f; k += 0.05f) { *track = MixColor(bg, to, k); if (InkContrast(*track, bg) >= 2.0) break; }
+  if (InkContrast(*knob, bg) < 3.0 || InkContrast(*knob, *track) < 1.6) {
+    const u32 dk = 0xFF1A1A1A, lt = 0xFFE6E6E6;
+    *knob = InkContrast(dk, bg) * Min(1.0, InkContrast(dk, *track) / 1.6) >= InkContrast(lt, bg) * Min(1.0, InkContrast(lt, *track) / 1.6) ? dk : lt;
+  }
+}
+
 // 9.53: every button can be learned; a learned controller presses it
 // 9.53: a request from a controller: a press, or (on = the button's state, -1 unknown) set it on / off
 bool App::btnRemote(u32 id, Rect r, const char* name, bool enabled, int on) {
@@ -1799,6 +1817,10 @@ bool App::frame() {
   //   cheap (the ticks follow the display's refresh on Windows); a tick that comes a little early still counts, so the
   //   cadence stays even instead of skipping one now and then
   double gapFast = Max(0.0125, drawCost * 2.5), gapAnim = Max(0.0125, drawCost * 3.0), slack = Min(0.004, tickPeriod * 0.3);
+  {   // 10.79: the song loop just followed a change in the host's loop - show it now (idle, the editor only draws every half second)
+    int ls = AtomicLoad(&p->hostLoopSerial);
+    if (ls != hostLoopSeen) { hostLoopSeen = ls; firstFrame = true; }
+  }
   bool due = in.any || firstFrame || tipDue || (panel == PANEL_ABOUT && AboutPhase(now - aboutT0) != aboutShown) ||   // (9.87: About's next line)
              (fast ? now - lastDraw >= gapFast - slack : anim ? now - lastDraw >= gapAnim - slack : now - lastDraw >= 0.5);
   if (!due) {
@@ -5729,7 +5751,7 @@ void App::drawBrowserMain() {
   if (stopShape) cv.fill(Rect(rst.x + 16, rst.y + 6, 8, 8), sc);
   else cv.tri(rst.x + 16.f, rst.y + 5.f, rst.x + 16.f, rst.y + 15.f, rst.x + 25.f, rst.y + 10.f, sc);
   if (ui.mouseIn(rst)) hint = stopShape ? "Stop the preview" : "Start Preview of the selected file";
-  Rect vol(209 + d, PV_Y + 8, Max(10, 91 + w2), 5);
+  Rect vol(209 + d, PV_Y + 8, Max(10, 86 + w2 - d), 5);   // 10.79 (measured): from the stop button to the list's right edge, as designed - the tree's width no longer shortens it
   bool vh = ui.mouseIn(Rect(vol.x - 4, PV_Y, vol.w + 8, 20));
   float vg = p->E().previewGain;
   // 9.81 (the DAW model, every slider alike): a drag moves it from where it was (no jump to the mouse)
@@ -5745,14 +5767,13 @@ void App::drawBrowserMain() {
     if (valRemote(idVol, Rect(vol.x, PV_Y + 3, vol.w, 15), "Preview Volume", &rv)) p->E().previewGain = vg = rv;
   }
   int kx = vol.x + (int)(vol.w * vg);
-  // 10.78: the track reads in every skin - a sunk groove for what is left, the accent for what is set, and the
-  //   handle outlined so it stands off both (the two halves used to be near enough the same colour on the dark skins)
-  const u32 vTrack = MixColor(Col.panel, 0xFF000000, 0.30f);
-  const u32 vFill = Col.accent;
-  if (kx - 7 > vol.x) cv.fill(Rect(vol.x, vol.y, kx - 7 - vol.x, vol.h), vFill);
+  // 10.79 (measured, as designed): one colour either side of the handle, a 2 px gap round it; the classic skins' #4D4D4D
+  //   track and #1A1A1A handle, the others' own pair checked to read on their panel (SliderInk)
+  u32 vTrack = mid, vKnob = dark;
+  SliderInk(PanelAt(cv, vol.x, vol.y), &vTrack, &vKnob);
+  if (kx - 7 > vol.x) cv.fill(Rect(vol.x, vol.y, kx - 7 - vol.x, vol.h), vTrack);
   if (kx + 8 < vol.r()) cv.fill(Rect(kx + 8, vol.y, vol.r() - kx - 8, vol.h), vTrack);
-  cv.circle(kx + 0.f, vol.y + 2.f, 6.f, MixColor(Col.panel, 0xFF000000, 0.45f));   // (the handle's edge)
-  cv.circle(kx + 0.f, vol.y + 2.f, 5.f, ui.active == idVol || vh ? HoverInk() : dark);
+  cv.circle(kx + 0.f, vol.y + 2.f, 5.5f, ui.active == idVol ? HoverInk() : vKnob);
 
   // list: header, alternate rows, outline icons
   cv.fill(Rect(123 + d, HEAD_Y2, 172 - d + w2, 20), Col.decor == DECOR_BRICKS ? Col.accent : mid);   // (Bricks: a yellow heading, dark names)
@@ -6224,9 +6245,8 @@ void App::drawBrowser() {
   }
   cv.rrect(vol, 2, Col.meterBg);
   float vg = p->E().previewGain;
-  cv.rrect(Rect(vol.x, vol.y, (int)(vol.w * vg), vol.h), 2, Col.accent);   // 10.78: the accent, so what is set reads in every skin
-  cv.circle(vol.x + vol.w * vg, vol.y + 2.f, 6.f, MixColor(Col.panel, 0xFF000000, 0.45f));
-  cv.circle(vol.x + vol.w * vg, vol.y + 2.f, 5.f, ui.active == idVol || vh ? HoverInk() : Col.text);
+  cv.rrect(Rect(vol.x, vol.y, (int)(vol.w * vg), vol.h), 2, Col.textDim);
+  cv.circle(vol.x + vol.w * vg, vol.y + 2.f, 5.f, Col.text);
 
   // list
   cv.fill(Rect(LIST_X, aB_HEAD_Y, LIST_W, 18), Col.headerBg);
@@ -17906,22 +17926,11 @@ void App::drawSong() {
   float ppb = songZoom;   // pixels per beat
   double viewBeats = gw / ppb;
   double total = (sg.clips.n ? sg.end() : viewBeats) + 2 * viewBeats;   // 9.86 (measured): two screens past the end (empty: three)
-  // Follow playback cursor (Transport options). 10.78 (as designed): the view slides along under the playhead
-  //   instead of turning the page - the playhead runs out to the middle, and from there the song moves and it stays put.
-  //   A jump (the loop coming round, a scrub, the song restarting) goes straight there; a scroll of one's own holds
-  //   following off for a moment, so the wheel and the scrollbar still work while it plays.
+  // Follow playback cursor (Transport options): the view turns the page as the playhead passes its right edge
   if (settings.followSong && p->songBeat >= 0 && sg.on && songDrag == SD_NONE) {   // (10.77: not while a drag scrolls it)
-    if (NowSeconds() < songFollowOff) songFollowPx = -1;   // (left alone: it picks the view up again afterwards)
-    else {
-      const double keep = Clamp(gw * 0.5, 80.0, Max(80.0, gw - 80.0));   // where the playhead settles
-      double want = Clamp(p->songBeat * ppb - keep, 0.0, Max(0.0, total * ppb - gw));
-      if (songFollowPx < 0) songFollowPx = songScroll;   // picking the view up again: it glides from where it is now
-      if (fabs(want - songFollowPx) > gw) songFollowPx = want;              // too far to glide (a scrub, the song restarting)
-      else songFollowPx += (want - songFollowPx) * Min(1.0, gGuiDt * 18.0);
-      songScroll = (int)lround(songFollowPx);
-      if (fabs(want - songFollowPx) > 0.25) animNext = true;   // (settled at the song's end: no need for the faster frames)
-    }
-  } else songFollowPx = -1;
+    double pbx = (p->songBeat - songScroll / ppb) * ppb;
+    if (pbx > gw - 20 || pbx < 0) songScroll = (int)(Max(0.0, p->songBeat - BAR) * ppb);
+  }
   // 10.77: a drag held past the lanes' left or right edge scrolls the song that way - faster the further out (moving,
   //   copying, painting or sizing parts, a selection box, the ruler's marker and loop)
   {
@@ -17938,7 +17947,6 @@ void App::drawSong() {
       songEdgeAcc -= step;
       songScroll = Max(0, songScroll + step);
       songReach = Max(songReach, songScroll);
-      songFollowOff = now + 2.0;   // 10.78: where the drag took the view stays put for a moment once it ends
       firstFrame = true;   // (it goes on while the mouse rests out there)
     } else songEdgeAcc = 0;
     if (songReach > 0) total = Max(total, (double)(songReach + gw) / ppb);   // (where a drag took the view stays in reach)
@@ -18558,13 +18566,11 @@ void App::drawSong() {
   }
   // ---- scroll and zoom
   if (songDrag == SD_NONE && ((ui.mouseIn(grid) && (in.wheel != 0 || in.hwheel != 0)) || ui.active == HashId("so.sb"))) songReach = Min(songReach, songScroll);   // 10.77
-  // 10.78: scrolling the song by hand holds Follow playback off for a moment, so the wheel and the scroll bar still work while it plays
-  auto scrolledByHand = [&]() { songFollowOff = NowSeconds() + 2.0; songFollowPx = -1; };
   if (ui.mouseIn(grid) && in.wheel != 0) {
     if (in.ctrl) songZoom = Clamp(songZoom * (in.wheel > 0 ? 1.25f : 0.8f), 2.f, 64.f);
-    else { songScroll = Max(0, songScroll - (int)(in.wheel * 80)); scrolledByHand(); }
+    else songScroll = Max(0, songScroll - (int)(in.wheel * 80));
   }
-  if (ui.mouseIn(grid) && in.hwheel != 0) { songScroll = Max(0, songScroll + (int)(in.hwheel * 80)); scrolledByHand(); }   // 9.50: sideways scrolling
+  if (ui.mouseIn(grid) && in.hwheel != 0) songScroll = Max(0, songScroll + (int)(in.hwheel * 80));   // 9.50: sideways scrolling
   // 9.86 (measured): the lanes run down to the scroll bar (no dark band under them); the zoom - and +
   const int yB = gy + gh;   // (424 in the classic size)
   if (!StyleLight()) {   // (the dark skins keep their frame; the light skin's lanes run to the edge, as designed)
@@ -18591,7 +18597,7 @@ void App::drawSong() {
   if (ui.mouseIn(Rect(sb.x, sb.y - 2, sbw, sb.h + 4)) && in.pressed[0]) { ui.active = idSb; ui.dragY0 = (float)in.mx; ui.dragV0 = (float)songScroll; }
   if (ui.active == idSb) {
     if (!in.down[0]) ui.active = 0;
-    else { songScroll = Clamp((int)(ui.dragV0 + (in.mx - ui.dragY0) * totalPx / (float)sbw), 0, Max(0, totalPx - gw)); scrolledByHand(); }
+    else songScroll = Clamp((int)(ui.dragV0 + (in.mx - ui.dragY0) * totalPx / (float)sbw), 0, Max(0, totalPx - gw));
   }
   bool selSame = songSeen.n == sg.clips.n;
   for (int i = 0; selSame && i < sg.clips.n; i++) selSame = songSeen[i].sel == sg.clips[i].sel;
