@@ -2,10 +2,10 @@
 
 Heist is a drum sampler and step sequencer. You load sounds onto pads, program a beat,
 and shape it with mixers, effects and modulation. It runs inside your DAW as a VST3 or
-CLAP instrument on Windows and Linux. It's free.
+CLAP instrument on Windows and Linux.
 
 I built it for my own beats and kept adding to it until it did everything I needed, so
-now I share it.
+now I share it. It's listed at $0+ on payhip (free), with the full source code listed here.
 
 ## What it does
 
