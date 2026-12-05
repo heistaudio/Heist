@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+10.78  (5 December 2026)
+
+- Song: Follow playback cursor now slides the view along under the playhead instead of turning the page. The
+  playhead runs out to the middle of the lanes and stays there while the song moves beneath it. Scrolling by hand
+  with the wheel or the scroll bar still works while it plays - following picks the view up again a moment later.
+- Browser: the preview volume slider keeps step with the mouse. It used to need a 200 pixel mouse move to cross
+  its own 91 pixels, which felt heavy.
+- Browser: the preview volume slider reads on every skin - the part that is set is drawn in the skin's accent
+  colour and the handle is outlined, so it no longer disappears into the track on Arcade, Heat, Bricks and Midnight.
+
 10.77  (5 December 2026)
 
 - Resizing (VST3, Windows): the window and the host's frame now resize together. With a kit loaded and the song

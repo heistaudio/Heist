@@ -507,6 +507,8 @@ struct App {
   double songEdgeAcc = 0, songEdgeT = 0;   // 10.77: a drag past the lanes' edge scrolls the song (the sub-pixel rest, the last frame's time)
   bool songEdgeOn = false;            // 10.77: the drag has gone far enough from where it began to scroll at the edge
   int songReach = 0;                  // 10.77: how far a drag scrolled (the view may stay there after it)
+  double songFollowPx = -1;           // 10.78: Follow playback - the view's own place, carried between frames (-1 = not following yet)
+  double songFollowOff = 0;           // 10.78: follow is held off until this time (a scroll of one's own takes the view back)
   int songPat[8] = {0, 0, 0, 0, 0, 0, 0, 0};   // pattern painted per lane
   // 9.23 the Song page
   enum { SD_NONE = -1, SD_MARKER = 100, SD_LOOP, SD_LOOPA, SD_LOOPB, SD_BOX, SD_MOVE, SD_START, SD_END, SD_PHASE, SD_NEW, SD_ERASE };

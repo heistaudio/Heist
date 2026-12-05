@@ -1065,10 +1065,10 @@ bool Ui::popFading() const {
 // 9.81: a drag's new position (0..1) - see dragStart
 // (step by step: each move counts at the speed of its moment - SHIFT pressed or let go mid-drag changes the speed from
 // there on and nothing jumps or is lost; held against an end, turning back answers at once)
-float Ui::dragN(float cur, float c, float travel, bool vertical) {
+float Ui::dragN(float cur, float c, float travel, bool vertical, bool exact) {
   (void)cur;
   dragShift = in->shift;
-  float px = Max(Anim::DragPx, travel) * (in->shift ? Anim::FineX : 1.f);
+  float px = (exact ? Max(24.f, travel) : Max(Anim::DragPx, travel)) * (in->shift ? Anim::FineX : 1.f);   // (exact still keeps a floor, so a slider squeezed to nothing is not swept by one pixel)
   float d = vertical ? dragY0 - c : c - dragY0;   // since the last move
   dragY0 = c;
   dragV0 = Clamp(dragV0 + d / px, 0.f, 1.f);
