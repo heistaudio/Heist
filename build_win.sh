@@ -1,5 +1,5 @@
 #!/bin/bash
-# Heist - Windows x64 VST2 (.dll), CLAP (.clap) and VST3 (.vst3), cross-compiled with clang + Wine's Windows headers/import libraries
+# Heist - Windows x64: CLAP (.clap) and VST3 (.vst3), cross-compiled with clang + Wine's Windows headers/import libraries
 set -e
 cd "$(dirname "$0")"
 mkdir -p build

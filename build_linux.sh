@@ -1,5 +1,5 @@
 #!/bin/bash
-# Heist - Linux VST2 (.so), CLAP (.clap) and VST3 (.vst3)
+# Heist - Linux: CLAP (.clap) and VST3 (.vst3)
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
