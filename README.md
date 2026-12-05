@@ -48,9 +48,11 @@ Your presets, kits and engines are saved in `Documents/Heist`.
 ## Build it yourself
 
 ```
-bash build_linux.sh    # Linux: clang and X11
-bash build_win.sh      # Windows: cross-compiled
+bash build_linux.sh                          # Linux: clang and X11
+WINE_DIR=/path/to/wine bash build_win.sh     # Windows: cross-compiled with clang + lld and Wine's Windows headers
 ```
+
+The plug-ins land in `build/lin` and `build/win`.
 
 ## License
 
