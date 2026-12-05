@@ -504,6 +504,9 @@ struct App {
   int songScroll = 0;
   float songZoom = 16;                // pixels per beat
   int songDragX0r = 0;                // 9.52: where a ruler drag began
+  double songEdgeAcc = 0, songEdgeT = 0;   // 10.77: a drag past the lanes' edge scrolls the song (the sub-pixel rest, the last frame's time)
+  bool songEdgeOn = false;            // 10.77: the drag has gone far enough from where it began to scroll at the edge
+  int songReach = 0;                  // 10.77: how far a drag scrolled (the view may stay there after it)
   int songPat[8] = {0, 0, 0, 0, 0, 0, 0, 0};   // pattern painted per lane
   // 9.23 the Song page
   enum { SD_NONE = -1, SD_MARKER = 100, SD_LOOP, SD_LOOPA, SD_LOOPB, SD_BOX, SD_MOVE, SD_START, SD_END, SD_PHASE, SD_NEW, SD_ERASE };

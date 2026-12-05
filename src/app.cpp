@@ -1043,8 +1043,14 @@ int App::dropdown(u32 id, Rect r, const char* label, const char* const* items, i
     if (!ui.smooth) hv = h ? 1.f : 0.f;
     u32 bg = !enabled ? MixColor(Col.raised, pb, 0.45f) : (hv >= 1.f ? MixColor(Col.raised, HovC(), HovK()) : hv > 0.f ? MixColor(Col.raised, HovC(), HovK() * hv) : Col.raised);
     u32 fg = enabled ? Col.btnInk : MixColor(Col.btnInk, pb, 0.5f);
+    if (gDdRun && Col.decor == DECOR_BRICKS) { bg = MixColor(bg, 0xFF2E3648, 0.6f); fg = enabled ? 0xFFF4F1EC : MixColor(0xFFF4F1EC, bg, 0.5f); }   // 10.77: the effects' menus stand out on the pale bricks
     GBox(cv, r, bg, pb);
-    if (ddFont == FONT_SMALL || gDdRun) {   // 9.53 (the Sampler's, as designed): the whole text, running under the arrow
+    if (gDdRun) {   // 10.77: the effects' - the name stays clear of the arrow (the small font when the usual one has no room)
+      int f = cv.textWidth(ddFont, label) <= r.w - 18 ? ddFont : FONT_SMALL;
+      cv.pushClip(Rect(r.x + 1, r.y, r.w - 16, r.h));
+      cv.textBox(f, Rect(r.x + 2, r.y, 400, r.h), label, fg);
+      cv.popClip();
+    } else if (ddFont == FONT_SMALL) {   // 9.53 (the Sampler's, as designed): the whole text, running under the arrow
       cv.pushClip(Rect(r.x + 1, r.y, r.w - 2, r.h));
       cv.textBox(ddFont, Rect(r.x + 2, r.y, 400, r.h), label, fg);
       cv.popClip();
@@ -17894,9 +17900,29 @@ void App::drawSong() {
   double viewBeats = gw / ppb;
   double total = (sg.clips.n ? sg.end() : viewBeats) + 2 * viewBeats;   // 9.86 (measured): two screens past the end (empty: three)
   // Follow playback cursor (Transport options): the view turns the page as the playhead passes its right edge
-  if (settings.followSong && p->songBeat >= 0 && sg.on) {
+  if (settings.followSong && p->songBeat >= 0 && sg.on && songDrag == SD_NONE) {   // (10.77: not while a drag scrolls it)
     double pbx = (p->songBeat - songScroll / ppb) * ppb;
     if (pbx > gw - 20 || pbx < 0) songScroll = (int)(Max(0.0, p->songBeat - BAR) * ppb);
+  }
+  // 10.77: a drag held past the lanes' left or right edge scrolls the song that way - faster the further out (moving,
+  //   copying, painting or sizing parts, a selection box, the ruler's marker and loop)
+  {
+    const double now = NowSeconds(), dt = Clamp(now - songEdgeT, 0.0, 0.05);
+    songEdgeT = now;
+    const bool edgeDrag = in.down[0] && sg.on && (songDrag == SD_MOVE || songDrag == SD_NEW || songDrag == SD_START || songDrag == SD_END ||
+                          songDrag == SD_BOX || songDrag == SD_MARKER || songDrag == SD_LOOP || songDrag == SD_LOOPA || songDrag == SD_LOOPB);
+    if (!edgeDrag) songEdgeOn = false;
+    else if (abs(in.mx - (songDrag == SD_MARKER || songDrag == SD_LOOP || songDrag == SD_LOOPA || songDrag == SD_LOOPB ? songDragX0r : songDragX0)) > 6) songEdgeOn = true;   // (a click near the edge moves nothing)
+    const int over = !edgeDrag || !songEdgeOn ? 0 : in.mx > gx + gw - 10 ? in.mx - (gx + gw - 10) : in.mx < gx + 10 ? in.mx - (gx + 10) : 0;
+    if (over && !(over < 0 && songScroll <= 0)) {
+      songEdgeAcc += (over > 0 ? 1 : -1) * Min(1800.0, 240.0 + abs(over) * 14.0) * dt;   // (pixels a second)
+      int step = (int)songEdgeAcc;
+      songEdgeAcc -= step;
+      songScroll = Max(0, songScroll + step);
+      songReach = Max(songReach, songScroll);
+      firstFrame = true;   // (it goes on while the mouse rests out there)
+    } else songEdgeAcc = 0;
+    if (songReach > 0) total = Max(total, (double)(songReach + gw) / ppb);   // (where a drag took the view stays in reach)
   }
   songScroll = Clamp(songScroll, 0, Max(0, (int)(total * ppb) - gw));
   double b0 = songScroll / ppb;
@@ -18384,15 +18410,17 @@ void App::drawSong() {
   }
   // ---- dragging
   if (songDrag == SD_BOX) {
-    int x0 = Min(songDragX0, in.mx), x1 = Max(songDragX0, in.mx), y0 = Min(songDragY0, in.my), y1 = Max(songDragY0, in.my);
+    const int bx0 = Clamp(bx(songDragBeat0), gx - 1, gx + gw + 1), mxc = Clamp(in.mx, gx, gx + gw);   // 10.77: the box's start stays on its beat while the song scrolls
+    int x0 = Min(bx0, mxc), x1 = Max(bx0, mxc), y0 = Min(songDragY0, in.my), y1 = Max(songDragY0, in.my);
     bool moved = x1 - x0 > 3 || y1 - y0 > 3;
     if (moved) cv.frame(Rect(x0, y0, x1 - x0, y1 - y0), Col.text);
     if (!in.down[0]) {
       if (moved) {   // the box adds every part it touches (and the part it started on)
         for (int i = 0; i < sg.clips.n; i++) {
           const SongClip& c = sg.clips[i];
-          int cy = gy + RULER + c.engine * LANE, cx0 = bx(c.start), cx1 = bx(c.start + c.len);
-          if (cx1 >= x0 && cx0 <= x1 && cy + LANE >= y0 && cy <= y1) sg.clips[i].sel = true;
+          int cy = gy + RULER + c.engine * LANE;
+          const double ba = Min(songDragBeat0, beatAt(mxc)), bb = Max(songDragBeat0, beatAt(mxc));   // 10.77: in beats (the box may reach past the view)
+          if (c.start + c.len >= ba && c.start <= bb && cy + LANE >= y0 && cy <= y1) sg.clips[i].sel = true;
         }
         if (songDragPart >= 0 && songDragPart < sg.clips.n) sg.clips[songDragPart].sel = true;
       } else if (songDragPart >= 0 && songDragPart < sg.clips.n) sg.clips[songDragPart].sel = !sg.clips[songDragPart].sel;
@@ -18407,7 +18435,11 @@ void App::drawSong() {
     for (int i = 0; i < songMoveSrc.n; i++) {   // where they would land (outlines)
       const SongClip& c = songMoveSrc[i];
       int y = gy + RULER + c.engine * LANE;
-      cv.frame(Rect(bx(c.start + d), y + 1, Max(2, bx(c.start + d + c.len) - bx(c.start + d)), LANE - 2), Col.text);
+      Rect gr(bx(c.start + d), y + 1, Max(2, bx(c.start + d + c.len) - bx(c.start + d)), LANE - 2);
+      cv.pushClip(Rect(gx + 1, gy + RULER, gw - 1, LANE * Plugin::kEngines));   // 10.77: a see-through copy of the part where it would land
+      cv.fill(gr, WithA(Col.accent, 0x46));
+      cv.frame(gr, Col.text);
+      cv.popClip();
     }
     hint = Str::fmt("%s %d part%s  %+g beats", songMoveCopy ? "Copy" : "Move", songMoveSrc.n, songMoveSrc.n == 1 ? "" : "s", d).c();
     if (!in.down[0]) {
@@ -18506,6 +18538,7 @@ void App::drawSong() {
     cv.fill(Rect(sq.x, sq.y + 1, 1, 5), sc); cv.fill(Rect(sq.r() - 1, sq.y, 1, 7), sc);
   }
   // ---- scroll and zoom
+  if (songDrag == SD_NONE && ((ui.mouseIn(grid) && (in.wheel != 0 || in.hwheel != 0)) || ui.active == HashId("so.sb"))) songReach = Min(songReach, songScroll);   // 10.77
   if (ui.mouseIn(grid) && in.wheel != 0) {
     if (in.ctrl) songZoom = Clamp(songZoom * (in.wheel > 0 ? 1.25f : 0.8f), 2.f, 64.f);
     else songScroll = Max(0, songScroll - (int)(in.wheel * 80));

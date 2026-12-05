@@ -10,7 +10,7 @@
 #define PLUG_NAME "Heist"
 #define PLUG_VENDOR "Heist"
 #define HEIST_VER_MAJOR 10
-#define HEIST_VER_MINOR 76
+#define HEIST_VER_MINOR 77
 #define PLUG_VERSION (HEIST_VER_MAJOR * 1000 + (HEIST_VER_MINOR < 10 ? HEIST_VER_MINOR * 100 : 900 + HEIST_VER_MINOR))   // 9.1 -> 9100, 9.10 -> 9910
 #define PLUG_ID 0x52775068     // kept from the first builds so saved DAW projects still open
 
@@ -76,6 +76,14 @@ struct Plugin {
   double internalBeat = 0, lastEnd = 0, internalPrev = 0;
   double lastHostEnd = 0;     // 9.86: where the host's own position (the song may loop it) ended last block
   double hostSubBeats = 0;    // 9.86: a block split where the loop comes round: how far into the host's block this part starts
+  // 10.77: the host's loop (its cycle), as last seen: Heist's song loop follows it when the host changes it (-1: not seen yet)
+  int hostCycOn = -1;
+  bool hostRender = false;   // the host renders (its own position is used as it is: it plays straight on)
+  double hostCycA = 0, hostCycB = 0;
+  void followHostLoop(const VstTimeInfo* ti);
+  bool hostLoopIsOurs() const {   // the song's loop is the host's own: the host's position already comes round in it
+    return hostCycOn == 1 && loopSong && fabs(song.loopA - hostCycA) < 1e-6 && fabs(song.loopB - hostCycB) < 1e-6;
+  }
   double loopPos(double h, double spb) const;   // a position on the song with Loop on: past the loop's end, back inside it
   int loopSplitAt(int n, double* spbOut);       // where in this block the song's loop comes round (0: it doesn't)
   int countSplitAt(int n, double* spbOut);      // 9.97: where in this block the pre-roll ends (0: it doesn't)
