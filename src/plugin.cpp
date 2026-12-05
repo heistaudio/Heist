@@ -2325,7 +2325,7 @@ double Plugin::loopPos(double h, double spb) const {
 void Plugin::followHostLoop(const VstTimeInfo* ti) {
   if (!ti) return;
   if (!(ti->flags & kVstCyclePosValid) || !(ti->cycleEndPos > ti->cycleStartPos + 1e-6)) {   // (no loop given: one turned off ends ours)
-    if (hostCycOn == 1 && !(ti->flags & kVstTransportCycleActive)) { hostCycOn = 0; loopSong = false; }
+    if (hostCycOn == 1 && !(ti->flags & kVstTransportCycleActive)) { hostCycOn = 0; loopSong = false; AtomicAdd(&hostLoopSerial, 1); }
     return;
   }
   const int on = (ti->flags & kVstTransportCycleActive) ? 1 : 0;
@@ -2336,6 +2336,7 @@ void Plugin::followHostLoop(const VstTimeInfo* ti) {
     song.loopA = a;
     song.loopB = b;
     loopSong = on != 0;
+    AtomicAdd(&hostLoopSerial, 1);   // 10.79: the editor shows it on its next tick, not up to half a second later
   }
   hostCycOn = on;
   hostCycA = a;

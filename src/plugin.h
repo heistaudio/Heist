@@ -10,7 +10,7 @@
 #define PLUG_NAME "Heist"
 #define PLUG_VENDOR "Heist"
 #define HEIST_VER_MAJOR 10
-#define HEIST_VER_MINOR 78
+#define HEIST_VER_MINOR 79
 #define PLUG_VERSION (HEIST_VER_MAJOR * 1000 + (HEIST_VER_MINOR < 10 ? HEIST_VER_MINOR * 100 : 900 + HEIST_VER_MINOR))   // 9.1 -> 9100, 9.10 -> 9910
 #define PLUG_ID 0x52775068     // kept from the first builds so saved DAW projects still open
 
@@ -80,6 +80,7 @@ struct Plugin {
   int hostCycOn = -1;
   bool hostRender = false;   // the host renders (its own position is used as it is: it plays straight on)
   double hostCycA = 0, hostCycB = 0;
+  int hostLoopSerial = 0;   // 10.79: counts the song loop changes made by following the host (the editor redraws at once)
   void followHostLoop(const VstTimeInfo* ti);
   bool hostLoopIsOurs() const {   // the song's loop is the host's own: the host's position already comes round in it
     return hostCycOn == 1 && loopSong && fabs(song.loopA - hostCycA) < 1e-6 && fabs(song.loopB - hostCycB) < 1e-6;
