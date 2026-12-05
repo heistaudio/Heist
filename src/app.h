@@ -280,7 +280,7 @@ struct App {
   // drag and drop inside the editor
   enum { DRAG_NONE, DRAG_FILE, DRAG_PAD, DRAG_START, DRAG_END, DRAG_LOOPS, DRAG_LOOPE };
   int drag = DRAG_NONE;
-  bool dragging() const { return ui.active || stepDraw || drag != DRAG_NONE; }   // 10.0: something follows the held mouse
+  bool dragging() const { return ui.active || stepDraw || drag != DRAG_NONE || songDrag != SD_NONE; }   // 10.0: something follows the held mouse (10.80: the song page's drags too - parts, the box, the loop and marker drew only on the display's next tick)
   Str dragPath;
   int dragPad = -1;
   int pressX = 0, pressY = 0;

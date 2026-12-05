@@ -1,6 +1,11 @@
 Heist - changelog
 =================
 
+10.80  (5 December 2026)
+
+- Song (Windows): drawing, moving and sizing parts, the selection box, and dragging the loop or the play marker now
+  follow the mouse on every move. They used to wait for the display's next tick, so they trailed behind the mouse.
+
 10.79  (5 December 2026)
 
 - Song: the loop follows the host's loop as you drag it. It used to catch up only about twice a second while the
