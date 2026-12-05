@@ -52,7 +52,7 @@ bash build_linux.sh    # Linux: clang and X11
 bash build_win.sh      # Windows: cross-compiled
 ```
 
-## Licence
+## License
 
 Heist is free software under the GNU General Public License v3 — see [LICENSE](LICENSE).
 Use it, change it, share it. Anything you release built on it has to stay free the same way.
