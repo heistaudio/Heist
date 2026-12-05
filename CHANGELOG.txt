@@ -1,6 +1,17 @@
 Heist - changelog
 =================
 
+10.77  (5 December 2026)
+
+- Resizing (VST3, Windows): the window and the host's frame now resize together. With a kit loaded and the song
+  playing the frame used to trail behind - black edges and a slow, jumpy resize.
+- Song: dragging parts, a selection box, the play marker or the loop past the left or right edge scrolls the song
+  that way (faster the further out). Moved parts show a see-through copy where they will land.
+- Song: the loop follows the host's loop. Turn it on or off, or move it, in the host and the ruler shows the same bars.
+- Effects: drop-down names no longer run under the arrow (Vari-EQ, Shaped Distortion, Maul and the vintage filters);
+  the Vari-EQ knobs and the Parametric EQ labels are spaced so nothing touches; the Bricks skin's effect drop-downs
+  stand out from the panel.
+
 10.76  (4 December 2026)
 
 - Slicer: a sliced loop plays back exactly as the loop. Each slice's sound now starts and ends where its hit plays in

@@ -266,6 +266,11 @@ static clap_process_status ClapProcess(const clap_plugin_t* pl, const clap_proce
     if (tr->flags & CLAP_TRANSPORT_IS_PLAYING) c->ti.flags |= kVstTransportPlaying;
     if (tr->flags & CLAP_TRANSPORT_IS_RECORDING) c->ti.flags |= kVstTransportRecording;
     if (tr->flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE) c->ti.flags |= kVstTransportCycleActive;
+    if ((tr->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) && tr->loop_end_beats > tr->loop_start_beats) {   // 10.77: the host's loop (the song's follows it)
+      c->ti.cycleStartPos = (double)tr->loop_start_beats / (double)CLAP_BEATTIME_FACTOR;
+      c->ti.cycleEndPos = (double)tr->loop_end_beats / (double)CLAP_BEATTIME_FACTOR;
+      c->ti.flags |= kVstCyclePosValid;
+    }
     c->tiValid = true;
   }
   AtomicStore(&p->inProcess, 1);   // (before the events are read: an export starting now waits for this block)

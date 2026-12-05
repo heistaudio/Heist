@@ -2320,6 +2320,27 @@ double Plugin::loopPos(double h, double spb) const {
 }
 // the sample in this block where the song's loop comes round, if it does (so the block is played as two parts: each
 // pass then plays the whole loop - its first beat too - and nothing past its end)
+// 10.77: the host's loop: turned on or off, or moved, in the host - the song's loop does the same (the ruler shows it). The
+//   first look only takes a loop that is on (a project's own loop stays while the host's is off)
+void Plugin::followHostLoop(const VstTimeInfo* ti) {
+  if (!ti) return;
+  if (!(ti->flags & kVstCyclePosValid) || !(ti->cycleEndPos > ti->cycleStartPos + 1e-6)) {   // (no loop given: one turned off ends ours)
+    if (hostCycOn == 1 && !(ti->flags & kVstTransportCycleActive)) { hostCycOn = 0; loopSong = false; }
+    return;
+  }
+  const int on = (ti->flags & kVstTransportCycleActive) ? 1 : 0;
+  const double a = Max(0.0, ti->cycleStartPos), b = ti->cycleEndPos;
+  if (b <= a + 1e-6) return;
+  const bool moved = fabs(a - hostCycA) > 1e-6 || fabs(b - hostCycB) > 1e-6;
+  if (hostCycOn < 0 ? on != 0 : (on != hostCycOn || (moved && on))) {   // (locators moved with the host's loop off: ours stays)
+    song.loopA = a;
+    song.loopB = b;
+    loopSong = on != 0;
+  }
+  hostCycOn = on;
+  hostCycA = a;
+  hostCycB = b;
+}
 int Plugin::loopSplitAt(int n, double* spbOut) {
   if (n < 2 || !song.on || !loopSong || song.loopB <= song.loopA || offlineClock || !hif) return 0;
   VstTimeInfo* ti = hif->time(kVstPpqPosValid | kVstTempoValid);
@@ -2329,6 +2350,7 @@ int Plugin::loopSplitAt(int n, double* spbOut) {
   if (ti && (ti->flags & kVstTransportPlaying) && (ti->flags & kVstPpqPosValid)) {
     double raw = ti->ppqPos;
     if (lastRunning && hostRunning && fabs(raw - lastHostEnd) < 1e-3) raw = lastHostEnd;   // (as processBlock)
+    if (hostLoopIsOurs() && (hostRender || raw >= lb - eps)) return 0;   // 10.77: the host's own loop, played straight on past its end (a render): as the host plays it
     b0 = loopPos(raw, spb);
   } else if (AtomicLoad(&internalPlay) && lastRunning && !hostRunning && !counting && jumpTo < 0) {
     b0 = internalBeat;
@@ -2351,6 +2373,7 @@ int Plugin::countSplitAt(int n, double* spbOut) {
   return k > 0 && k < n ? k : 0;
 }
 void Plugin::process(float** in, float** out, int n) {
+  if (hif && !offlineClock) followHostLoop(hif->time(kVstPpqPosValid));   // 10.77 (first: this block's split sees it)
   double spb = 0;
   int k = loopSplitAt(n, &spb);
   if (k <= 0) k = countSplitAt(n, &spb);
@@ -2416,7 +2439,9 @@ void Plugin::processBlock(float** in, float** out, int n) {
     // hosts round the position each block; continue exactly where the last block ended
     if (lastRunning && hostRunning && fabs(raw - lastHostEnd) < 1e-3) raw = lastHostEnd;
     lastHostEnd = raw + n / spb;
-    beat0 = loopPos(raw, spb);   // 9.86 (as designed): Loop on - the loop plays over and over with the host too
+    // 9.86 (as designed): Loop on - the loop plays over and over with the host too (10.77: the host's own loop played
+    //   straight on past its end - a render: as the host plays it)
+    beat0 = hostLoopIsOurs() && (hostRender || raw >= song.loopB - 0.5 / spb) ? raw : loopPos(raw, spb);
     running = true;
     counting = false;
     if (internal) AtomicStore(&internalPlay, false);   // the host took over

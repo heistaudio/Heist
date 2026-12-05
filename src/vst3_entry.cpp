@@ -99,6 +99,7 @@ struct V3Heist {
   int rescanReq = 0;
   int processing = 0;
   int pendW = 0, pendH = 0, pendResize = 0;
+  bool opening = false;   // 10.77: the editor is opening (its size goes to the host once it is open)
   V3Heist();
   void tick();   // the main thread's housekeeping (the run loop's / Windows' timer)
   void startTimer();
@@ -158,7 +159,10 @@ struct V3HostIf : HostIf {
     o->eq.push(0, i, v);
   }
   void paramsChanged() override { AtomicStore(&o->rescanReq, 1); }
-  void sizeWindow(int w, int h) override { o->pendW = w; o->pendH = h; AtomicStore(&o->pendResize, 1); }
+  // 10.77 (Windows): the host hears the new size at once (the editor asks from its own tick, on the main thread). It waited for the
+  //   timer - on Windows the last message there is, so with the editor busy (playing, a big kit) the host's frame trailed
+  //   the window by many frames while it was dragged bigger or smaller: black edges, a slow resize
+  void sizeWindow(int w, int h) override;
   void names(char* prod, char* vend) override {
     snprintf(prod, 256, "%s", o->hostName[0] ? o->hostName : "?");
     snprintf(vend, 256, "VST3");
@@ -245,6 +249,13 @@ static void V3ApplyResize(V3Heist* o) {
   if (!v || !v->frame || !v->attached) return;
   Steinberg_ViewRect r = {0, 0, o->pendW, o->pendH};
   v->frame->lpVtbl->resizeView(v->frame, (Steinberg_IPlugView*)v, &r);
+}
+void V3HostIf::sizeWindow(int w, int h) {
+  o->pendW = w; o->pendH = h;
+  AtomicStore(&o->pendResize, 1);
+#ifdef _WIN32   // (Linux: the timer's tick applies it right after the editor's - and the editor may ask from its own thread)
+  if (!o->opening) V3ApplyResize(o);
+#endif
 }
 // every gesture still open ends (the editor closed in the middle of a drag, or its end was lost): the host's automation
 // for those parameters is applied again a few blocks later
@@ -451,6 +462,7 @@ static tresult V3CALL V3SetupProcessing(void* self, Steinberg_Vst_ProcessSetup* 
   if (setup->symbolicSampleSize != Steinberg_Vst_SymbolicSampleSizes_kSample32) return Steinberg_kResultFalse;
   o->p->setRate(setup->sampleRate);
   o->p->blockSize = setup->maxSamplesPerBlock;
+  o->p->hostRender = setup->processMode == Steinberg_Vst_ProcessModes_kOffline;   // 10.77
   int need = Max(1, (int)setup->maxSamplesPerBlock);
   if (need > o->scratchFrames) {
     free(o->scratch);
@@ -803,7 +815,10 @@ static tresult V3CALL V3ViewAttached(void* self, void* parent, Steinberg_FIDStri
 #endif
   v->attached = true;
   o->viewOpen = true;
-  if (!o->p->editor->open(parent)) {
+  o->opening = true;
+  const bool opened = o->p->editor->open(parent);
+  o->opening = false;
+  if (!opened) {
     v->attached = false;
     o->viewOpen = false;
 #ifndef _WIN32
