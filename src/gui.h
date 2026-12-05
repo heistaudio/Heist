@@ -379,7 +379,9 @@ struct Ui {
   // the mouse), Shift Anim::FineX finer
   bool dragShift = false;
   void dragStart(u32 id, float coord, float n) { active = id; dragY0 = coord; dragV0 = n; dragShift = in->shift; }
-  float dragN(float cur, float coord, float travel, bool vertical);   // the new 0..1 position
+  // 10.78: exact = the handle keeps step with the mouse over a short slider too (without it a slider shorter than
+  //   Anim::DragPx takes a longer mouse move than its own length to cross, which drags heavily)
+  float dragN(float cur, float coord, float travel, bool vertical, bool exact = false);   // the new 0..1 position
 
   void begin(Canvas* c, Input* i);
   void menuClickOutside();      // a click outside the open menu closes it (and is swallowed)

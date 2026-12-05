@@ -5733,9 +5733,10 @@ void App::drawBrowserMain() {
   bool vh = ui.mouseIn(Rect(vol.x - 4, PV_Y, vol.w + 8, 20));
   float vg = p->E().previewGain;
   // 9.81 (the DAW model, every slider alike): a drag moves it from where it was (no jump to the mouse)
+  // 10.78: over its own length, so the handle keeps step with the mouse (it used to need 200 px to cross 91)
   if (vh && in.pressed[0]) ui.dragStart(idVol, (float)in.mx, vg);
   if (ui.active == idVol) {
-    if (in.down[0]) p->E().previewGain = vg = ui.dragN(vg, (float)in.mx, (float)vol.w, false);
+    if (in.down[0]) p->E().previewGain = vg = ui.dragN(vg, (float)in.mx, (float)vol.w, false, true);
     else ui.active = 0;
   }
   {   // 9.79: learnable (as designed)
@@ -5744,9 +5745,14 @@ void App::drawBrowserMain() {
     if (valRemote(idVol, Rect(vol.x, PV_Y + 3, vol.w, 15), "Preview Volume", &rv)) p->E().previewGain = vg = rv;
   }
   int kx = vol.x + (int)(vol.w * vg);
-  if (kx - 7 > vol.x) cv.fill(Rect(vol.x, vol.y, kx - 7 - vol.x, vol.h), Col.padBg);
-  if (kx + 8 < vol.r()) cv.fill(Rect(kx + 8, vol.y, vol.r() - kx - 8, vol.h), mid);
-  cv.circle(kx + 0.f, vol.y + 2.f, 5.5f, ui.active == idVol ? HoverInk() : dark);
+  // 10.78: the track reads in every skin - a sunk groove for what is left, the accent for what is set, and the
+  //   handle outlined so it stands off both (the two halves used to be near enough the same colour on the dark skins)
+  const u32 vTrack = MixColor(Col.panel, 0xFF000000, 0.30f);
+  const u32 vFill = Col.accent;
+  if (kx - 7 > vol.x) cv.fill(Rect(vol.x, vol.y, kx - 7 - vol.x, vol.h), vFill);
+  if (kx + 8 < vol.r()) cv.fill(Rect(kx + 8, vol.y, vol.r() - kx - 8, vol.h), vTrack);
+  cv.circle(kx + 0.f, vol.y + 2.f, 6.f, MixColor(Col.panel, 0xFF000000, 0.45f));   // (the handle's edge)
+  cv.circle(kx + 0.f, vol.y + 2.f, 5.f, ui.active == idVol || vh ? HoverInk() : dark);
 
   // list: header, alternate rows, outline icons
   cv.fill(Rect(123 + d, HEAD_Y2, 172 - d + w2, 20), Col.decor == DECOR_BRICKS ? Col.accent : mid);   // (Bricks: a yellow heading, dark names)
@@ -6208,18 +6214,19 @@ void App::drawBrowser() {
     (void)idStop;
   }
   // volume slider
-  Rect vol(LIST_X + 86, aB_PREV_Y + 7, LIST_W - 92, 4);
+  Rect vol(LIST_X + 86, aB_PREV_Y + 7, Max(24, LIST_W - 92), 4);   // 10.78: a floor - a narrow browser column could leave it no width at all
   bool vh = ui.mouseIn(Rect(vol.x - 4, aB_PREV_Y, vol.w + 8, 18));
   if (vh) hint = "Preview volume";
   if (vh && in.pressed[0]) ui.dragStart(idVol, (float)in.mx, p->E().previewGain);   // 9.81: the DAW model
-  if (ui.active == idVol) {
-    if (in.down[0]) p->E().previewGain = ui.dragN(p->E().previewGain, (float)in.mx, (float)vol.w, false);
+  if (ui.active == idVol) {   // 10.78: over its own length, so the handle keeps step with the mouse
+    if (in.down[0]) p->E().previewGain = ui.dragN(p->E().previewGain, (float)in.mx, (float)vol.w, false, true);
     else ui.active = 0;
   }
   cv.rrect(vol, 2, Col.meterBg);
   float vg = p->E().previewGain;
-  cv.rrect(Rect(vol.x, vol.y, (int)(vol.w * vg), vol.h), 2, Col.textDim);
-  cv.circle(vol.x + vol.w * vg, vol.y + 2.f, 5.f, Col.text);
+  cv.rrect(Rect(vol.x, vol.y, (int)(vol.w * vg), vol.h), 2, Col.accent);   // 10.78: the accent, so what is set reads in every skin
+  cv.circle(vol.x + vol.w * vg, vol.y + 2.f, 6.f, MixColor(Col.panel, 0xFF000000, 0.45f));
+  cv.circle(vol.x + vol.w * vg, vol.y + 2.f, 5.f, ui.active == idVol || vh ? HoverInk() : Col.text);
 
   // list
   cv.fill(Rect(LIST_X, aB_HEAD_Y, LIST_W, 18), Col.headerBg);
@@ -17899,11 +17906,22 @@ void App::drawSong() {
   float ppb = songZoom;   // pixels per beat
   double viewBeats = gw / ppb;
   double total = (sg.clips.n ? sg.end() : viewBeats) + 2 * viewBeats;   // 9.86 (measured): two screens past the end (empty: three)
-  // Follow playback cursor (Transport options): the view turns the page as the playhead passes its right edge
+  // Follow playback cursor (Transport options). 10.78 (as designed): the view slides along under the playhead
+  //   instead of turning the page - the playhead runs out to the middle, and from there the song moves and it stays put.
+  //   A jump (the loop coming round, a scrub, the song restarting) goes straight there; a scroll of one's own holds
+  //   following off for a moment, so the wheel and the scrollbar still work while it plays.
   if (settings.followSong && p->songBeat >= 0 && sg.on && songDrag == SD_NONE) {   // (10.77: not while a drag scrolls it)
-    double pbx = (p->songBeat - songScroll / ppb) * ppb;
-    if (pbx > gw - 20 || pbx < 0) songScroll = (int)(Max(0.0, p->songBeat - BAR) * ppb);
-  }
+    if (NowSeconds() < songFollowOff) songFollowPx = -1;   // (left alone: it picks the view up again afterwards)
+    else {
+      const double keep = Clamp(gw * 0.5, 80.0, Max(80.0, gw - 80.0));   // where the playhead settles
+      double want = Clamp(p->songBeat * ppb - keep, 0.0, Max(0.0, total * ppb - gw));
+      if (songFollowPx < 0) songFollowPx = songScroll;   // picking the view up again: it glides from where it is now
+      if (fabs(want - songFollowPx) > gw) songFollowPx = want;              // too far to glide (a scrub, the song restarting)
+      else songFollowPx += (want - songFollowPx) * Min(1.0, gGuiDt * 18.0);
+      songScroll = (int)lround(songFollowPx);
+      if (fabs(want - songFollowPx) > 0.25) animNext = true;   // (settled at the song's end: no need for the faster frames)
+    }
+  } else songFollowPx = -1;
   // 10.77: a drag held past the lanes' left or right edge scrolls the song that way - faster the further out (moving,
   //   copying, painting or sizing parts, a selection box, the ruler's marker and loop)
   {
@@ -17920,6 +17938,7 @@ void App::drawSong() {
       songEdgeAcc -= step;
       songScroll = Max(0, songScroll + step);
       songReach = Max(songReach, songScroll);
+      songFollowOff = now + 2.0;   // 10.78: where the drag took the view stays put for a moment once it ends
       firstFrame = true;   // (it goes on while the mouse rests out there)
     } else songEdgeAcc = 0;
     if (songReach > 0) total = Max(total, (double)(songReach + gw) / ppb);   // (where a drag took the view stays in reach)
@@ -18539,11 +18558,13 @@ void App::drawSong() {
   }
   // ---- scroll and zoom
   if (songDrag == SD_NONE && ((ui.mouseIn(grid) && (in.wheel != 0 || in.hwheel != 0)) || ui.active == HashId("so.sb"))) songReach = Min(songReach, songScroll);   // 10.77
+  // 10.78: scrolling the song by hand holds Follow playback off for a moment, so the wheel and the scroll bar still work while it plays
+  auto scrolledByHand = [&]() { songFollowOff = NowSeconds() + 2.0; songFollowPx = -1; };
   if (ui.mouseIn(grid) && in.wheel != 0) {
     if (in.ctrl) songZoom = Clamp(songZoom * (in.wheel > 0 ? 1.25f : 0.8f), 2.f, 64.f);
-    else songScroll = Max(0, songScroll - (int)(in.wheel * 80));
+    else { songScroll = Max(0, songScroll - (int)(in.wheel * 80)); scrolledByHand(); }
   }
-  if (ui.mouseIn(grid) && in.hwheel != 0) songScroll = Max(0, songScroll + (int)(in.hwheel * 80));   // 9.50: sideways scrolling
+  if (ui.mouseIn(grid) && in.hwheel != 0) { songScroll = Max(0, songScroll + (int)(in.hwheel * 80)); scrolledByHand(); }   // 9.50: sideways scrolling
   // 9.86 (measured): the lanes run down to the scroll bar (no dark band under them); the zoom - and +
   const int yB = gy + gh;   // (424 in the classic size)
   if (!StyleLight()) {   // (the dark skins keep their frame; the light skin's lanes run to the edge, as designed)
@@ -18570,7 +18591,7 @@ void App::drawSong() {
   if (ui.mouseIn(Rect(sb.x, sb.y - 2, sbw, sb.h + 4)) && in.pressed[0]) { ui.active = idSb; ui.dragY0 = (float)in.mx; ui.dragV0 = (float)songScroll; }
   if (ui.active == idSb) {
     if (!in.down[0]) ui.active = 0;
-    else songScroll = Clamp((int)(ui.dragV0 + (in.mx - ui.dragY0) * totalPx / (float)sbw), 0, Max(0, totalPx - gw));
+    else { songScroll = Clamp((int)(ui.dragV0 + (in.mx - ui.dragY0) * totalPx / (float)sbw), 0, Max(0, totalPx - gw)); scrolledByHand(); }
   }
   bool selSame = songSeen.n == sg.clips.n;
   for (int i = 0; selSame && i < sg.clips.n; i++) selSame = songSeen[i].sel == sg.clips[i].sel;
