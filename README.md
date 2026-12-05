@@ -9,29 +9,13 @@ now I share it.
 
 ## What it does
 
-**Eight engines in one plug-in.** Each one is a full kit with 64 pads and its own patterns,
-mixer and effects. Think of them as eight drum machines you can run at once, each on its
-own DAW track if you want.
-
-**Chop a loop and play it.** Drop a break or a melody loop on the slicer and it finds the
-hits. With Classify on, it works out what each hit is and puts the kicks, snares, hats and
-percussion on their own pads, with the pattern already programmed. REX files work too.
-
-**Make a beat without starting from a blank grid.** Generate writes a pattern in a genre
-you pick. The dice rolls a new one, or just one track of it. Keep what you like, roll the
-rest again.
-
-**Patterns, scenes and a song.** 24 patterns per engine. Patterns go into scenes you can
-trigger live, and scenes go into a song. Swing templates move the timing, and you can pull
-the groove out of a loop you like and use it on your own patterns.
-
-**Mix and process.** A mixer per pad, per layer and per engine, with sends, 47 effects and
-TransMod for modulation. Route any pad to its own output in your DAW.
-
-**Export what you make.** Song, pattern, stems or one-shots of every pad, straight to WAV.
-
-**Your samples, sorted.** Point Heist at your packs and it listens to each sound and sorts
-them by type, so you can browse kicks or snares across every pack at once.
+- **8 engines in one plug-in** — eight kits, 64 pads each, running at once
+- **Slice a loop** — it finds the hits and sorts kicks, snares and hats onto pads, pattern included
+- **Generate** — a beat in the genre you pick, roll the dice until you like it
+- **Sequence it** — 24 patterns per engine, scenes to trigger live, a song to arrange
+- **Mix it** — mixers, sends, 47 effects, modulation, per-pad outputs to your DAW
+- **Export it** — song, patterns, stems or one-shots, straight to WAV
+- **Your packs, sorted** — Heist listens to your samples and groups them by type
 
 ## Download
 
