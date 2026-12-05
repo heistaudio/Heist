@@ -1,0 +1,1414 @@
+// Heist - the effect devices added in 9.29
+// Own DSP throughout; the design describes what each control does, the circuits here are Heist's.
+#include "fxdsp.h"
+
+static inline float PolyBlep(double t, double dt) {   // band-limited step correction
+  if (t < dt) { t /= dt; return (float)(t + t - t * t - 1.0); }
+  if (t > 1.0 - dt) { t = (t - 1.0) / dt; return (float)(t * t + t + t + 1.0); }
+  return 0.f;
+}
+// oscillator shapes: 0 sine, 1 triangle, 2 saw, 3 square (band-limited)
+static inline float OscShape(int m, double ph, double dt) {
+  switch (m) {
+    case 0: return (float)sin(kTwoPi * ph);
+    case 1: return (float)(ph < 0.5 ? 4 * ph - 1 : 3 - 4 * ph);
+    case 2: return (float)(2 * ph - 1) - PolyBlep(ph, dt);
+    default: {
+      float s = ph < 0.5 ? 1.f : -1.f;
+      double t2 = ph + 0.5;
+      if (t2 >= 1) t2 -= 1;
+      return s + PolyBlep(ph, dt) - PolyBlep(t2, dt);
+    }
+  }
+}
+
+// ================================================================ the design's distortion models (9.78)
+// Measured, model by model, at five Drive settings (0, 25, 50, 75, 100 %): fxshape.inc holds each
+// model's curve, its output stage and its Saturate curve. Between the measured Drive settings a curve is blended from
+// its neighbours, each scaled to the small-signal gain in between (so the knee moves smoothly).
+#include "fxshape.inc"
+static inline float ShTabEval(const float* T, float x) {   // a model curve, on x = s^3 (s in -1 .. 1: fine near 0)
+  if (x != x) x = 0.f;
+  float s = cbrtf(Clamp(x, -1.f, 1.f));
+  float f = (s + 1.f) * 0.5f * (float)(kShTabN - 1);
+  int i = Clamp((int)f, 0, kShTabN - 2);
+  float t = f - (float)i;
+  return T[i] + t * (T[i + 1] - T[i]);
+}
+static inline float ShOddTab(const float* T, int n, float top, float u) {   // an odd curve tabled on 0 .. top
+  float a = fabsf(u) * (float)(n - 1) / top;
+  if (!(a < (float)(n - 1))) return u != u ? 0.f : copysignf(T[n - 1], u);   // (past the top, inf, NaN)
+  int i = (int)a;
+  float v = i >= n - 1 ? T[n - 1] : T[i] + (a - (float)i) * (T[i + 1] - T[i]);
+  return copysignf(v, u);
+}
+static inline float ShOutStage(float u) { return ShOddTab(kShOut, kShOutN, kShOutTop, u); }   // the fixed output stage
+static inline float ShSaturate(float u) {                                                        // Saturate (Analog Overdrive)
+  float a = fabsf(u);
+  if (a <= kShSatTop) return ShOddTab(kShSat, kShSatN, kShSatTop, u);
+  float g = 0.9802f * a, v = g / powf(1.f + powf(g / 1.1366f, 2.7199f), 1.f / 2.7199f);   // past the measured top: its soft curve
+  return copysignf(v * kShSatJoin, u);
+}
+// one model at a Drive (0 .. 1): the static curves, Thru, Tube's filters and the RM models' carriers
+struct RefShaper {
+  double ph = 0;             // RM carrier phase (both channels)
+  float srHeld[2] = {0, 0};  // SR Redux: the held sample and the count since it was taken
+  double srPh = 1;
+  bool srTake = true;
+  float hold = 0, hold2 = 0; // RM noise: the held values
+  Rng rng;
+  Pink pink;
+  struct Fo1 { float b0 = 1, b1 = 0, a1 = 0, z[2] = {0, 0};   // a first-order section (bilinear, prewarped)
+    void set(double sr, double b1s, double b0s, double a1s, double a0s) {   // H(s) = (b1s s + b0s) / (a1s s + a0s), s in rad/s
+      double K = 2 * sr, B0 = b1s * K + b0s, B1 = -b1s * K + b0s, A0 = a1s * K + a0s, A1 = -a1s * K + a0s;
+      b0 = (float)(B0 / A0); b1 = (float)(B1 / A0); a1 = (float)(A1 / A0);
+    }
+    float run(float x, int c) { float y = b0 * x + z[c]; z[c] = Flush(b1 * x - a1 * y); return y; }
+    void clear() { z[0] = z[1] = 0; }
+  } hp10, tubeHp, tubeSh1, tubeSh2;
+  static double Pw(double sr, double f) { return 2 * sr * tan(3.141592653589793 * Min(f, sr * 0.4999) / sr); }
+  void setSr(double sr) {
+    hp10.set(sr, 1, 0, 1, Pw(sr, 10.0));                               // every model but Thru: a 10 Hz high pass after it
+    tubeHp.set(sr, 1, 0, 1, Pw(sr, 126.9));                             // Tube: its coupling high pass and two shelves
+    tubeSh1.set(sr, 1 / Pw(sr, 22000.0), 1, 1 / Pw(sr, 2920.9), 1);
+    tubeSh2.set(sr, 1 / Pw(sr, 9818.7), 1, 1 / Pw(sr, 18307.1), 1);
+  }
+  void clear() { ph = 0; hold = hold2 = 0; srHeld[0] = srHeld[1] = 0; srPh = 1; pm = -1; hp10.clear(); tubeHp.clear(); tubeSh1.clear(); tubeSh2.clear(); pink = Pink(); rng = Rng(); srTake = true; }   // (10.74: the noise from its start too)
+  static float TableLin(const float* X, const float* Y, int n, float x) {   // piecewise linear (X ascending)
+    if (x <= X[0]) return Y[0];
+    for (int i = 1; i < n; i++)
+      if (x <= X[i]) return Y[i - 1] + (Y[i] - Y[i - 1]) * (x - X[i - 1]) / Max(X[i] - X[i - 1], 1e-6f);
+    return Y[n - 1];
+  }
+  static float TriG(float d) {   // Tri: the fold's gain, log-linear between the measured Drive settings
+    d = Clamp(d, 0.f, 1.f);
+    for (int i = 1; i < kShTriN; i++)
+      if (d <= kShTriD[i]) { float t = (d - kShTriD[i - 1]) / (kShTriD[i] - kShTriD[i - 1]); return kShTriG[i - 1] * powf(kShTriG[i] / kShTriG[i - 1], t); }
+    return kShTriG[kShTriN - 1];
+  }
+  static float Fold(float u) {   // a triangle: slope 1 at 0, +-1 at u = +-1, period 4
+    float t = (u + 1.f) * 0.25f;
+    t -= floorf(t);
+    return 1.f - 4.f * fabsf(t - 0.5f);
+  }
+  // per block: the two measured Drive settings around d and how the input is scaled for each
+  int pm = -1; float pd = -1;
+  int ti = 0; float tt = 0, sa = 1, sb = 1; bool tScaled = true;
+  float triG = 1; double srInc = 1, rmInc = 0;
+  void prepare(int m, float d, double sr) {
+    if (m == pm && d == pd) return;
+    pm = m; pd = d;
+    d = Clamp(d, 0.f, 1.f);
+    float dd = d * 4.f;
+    ti = Min((int)dd, 3); tt = dd - (float)ti;
+    float ga = fabsf(kShGain[m][ti]), gb = fabsf(kShGain[m][ti + 1]);
+    tScaled = !(ga < 1e-3f || gb < 1e-3f || ga < 0.05f * gb || gb < 0.05f * ga);
+    if (tScaled) { float g = ga * powf(gb / ga, tt); sa = g / ga; sb = g / gb; }
+    triG = TriG(d);
+    // (held for N samples at 44.1 kHz - the same time at other rates)
+    srInc = 44100.0 / ((double)Max(1, (int)lroundf(TableLin(kShSrD, kShSrHold, kShSrN, d))) * sr);
+    rmInc = 55.0 * pow(2.0, 6.0 * d) / sr;   // the RM models' carrier: A1 to A7 over the Drive's travel
+  }
+  float Static(int m, float x) const {
+    const float* Ta = kShTab[m][ti];
+    const float* Tb = kShTab[m][ti + 1];
+    if (tt <= 0.f) return ShTabEval(Ta, x);
+    if (!tScaled) return ShTabEval(Ta, x) + tt * (ShTabEval(Tb, x) - ShTabEval(Ta, x));
+    float xa = x * sa, xb = x * sb;
+    float va = ShTabEval(Ta, xa), vb = ShTabEval(Tb, xb);   // (each curve held at its end past the measured range)
+    return va + tt * (vb - va);
+  }
+  // once per sample, before the channels: the RM carrier, the noise holds, SR Redux's sample clock (prepare first)
+  void step(int m) {
+    if (m == SH_SRREDUX) {   // a new sample every N (1 .. 101 as Drive rises)
+      srPh += srInc;
+      srTake = srPh >= 1.0 - 1e-9;
+      if (srTake) srPh -= floor(srPh + 1e-9);
+      return;
+    }
+    double p0 = ph;
+    ph += rmInc;
+    if (m == SH_RMWHITE || m == SH_RMPINK) {   // noise held for half a carrier period
+      bool tick = floor(p0 * 2.0) != floor(ph * 2.0);
+      float wv = rng.white();
+      float pv = pink.run(wv) * kShPinkGain;
+      if (tick) { hold = wv; hold2 = pv; }
+    }
+    ph -= floor(ph);
+  }
+  float carrier(int m) const {
+    double t = ph;
+    switch (m) {
+      case SH_RMSIN: return (float)sin(6.283185307179586 * t);
+      case SH_RMTRI: return (float)(t < 0.5 ? 4 * t - 1 : 3 - 4 * t);
+      case SH_RMSAW: return (float)(2 * t - 1 + 8.5 * rmInc);   // (the design's saw lets some dry signal through)
+      case SH_RMSQR: return t < 0.5 ? 1.f : -1.f;
+      case SH_RMWHITE: return hold;
+      default: return hold2;
+    }
+  }
+  // x -> the model's output (before the output gain); c = channel. prepare per block, step per sample first.
+  float run(int m, float x, int c) {
+    if (m == SH_THRU) return x;
+    float w;
+    if (m >= SH_RMSIN && m <= SH_RMPINK) w = 0.5f * x * carrier(m);
+    else if (m == SH_TRI) w = 0.583f * Fold(triG * x);
+    else if (m == SH_SRREDUX) { if (srTake) srHeld[c] = x; w = srHeld[c]; }
+    else w = Static(m, x);
+    w = hp10.run(w, c);
+    if (m == SH_TUBE) w = tubeSh2.run(tubeSh1.run(tubeHp.run(w, c), c), c);
+    return w;
+  }
+};
+
+// Restore (Shaped Distortion): a dynamics stage on the model's output, before Gain and the output stage (centre: none).
+// Measured with tone bursts and level steps: a fast and a slow level follower (in dB, on the dry input
+// and on the model's output); the gain is k times their difference, capped. Below the centre (k > 0) an attack lifts the
+// signal and a fall in level is pushed further down; above it the opposite.
+struct ShRestore {
+  struct Side { float pk, fa, fr, sa, sr; };          // peak hold ms, fast / slow attack and release (dB per ms)
+  struct Set { float k, hi, lo, mix; };               // gain per dB of difference, caps (dB), key mix (1 = dry input)
+  static constexpr Side kLo = {0.005f, 9288.f, 0.1221f, 2.1027f, 0.0113f};
+  static constexpr Side kHi = {0.0266f, 5280.f, 0.0480f, 3.9679f, 0.0083f};
+  static constexpr Set k0 = {1.137f, 13.80f, 45.0f, 0.453f}, k25 = {0.608f, 6.912f, 20.0f, 0.f};
+  static constexpr Set k75 = {-0.602f, 8.349f, 40.0f, 1.f}, k100 = {-1.904f, 10.306f, 51.92f, 0.12f};
+  struct Det { double pk = 0, f = -100, s = -100; };
+  Det d[2][2][2];   // [side lo / hi][key dry / model][channel]
+  double sr = 44100;
+  void setSr(double s) { sr = s; }
+  void clear() { for (auto& a : d) for (auto& b : a) for (auto& c : b) c = Det(); }
+  static void Track(Det& t, float v, const Side& S, double sr) {
+    double ms = 0.001 * sr, rf = exp(-1.0 / Max(S.pk * ms, 1.0));
+    double a = fabs(v); if (!(a < 1e3)) a = a == a ? 1e3 : 0.0;   // (a stray inf / NaN must not stick)
+    t.pk = a > t.pk ? a : t.pk * rf;
+    double L = 20 * log10(t.pk + 1e-7);
+    double e = L - t.f; t.f += e > S.fa / ms ? S.fa / ms : (e < -S.fr / ms ? -S.fr / ms : e);
+    e = L - t.s; t.s += e > S.sa / ms ? S.sa / ms : (e < -S.sr / ms ? -S.sr / ms : e);
+  }
+  // r = Restore 0 .. 1; x = dry input, w = the model's output (this channel); returns the gain
+  float gain(float r, float x, float w, int c) {
+    int side = r < 0.5f ? 0 : 1;
+    for (int k = 0; k < 2; k++) { Track(d[k][0][c], x, k ? kHi : kLo, sr); Track(d[k][1][c], w, k ? kHi : kLo, sr); }   // (both run: no stale levels when Restore crosses the centre)
+    Det& dx = d[side][0][c];
+    Det& dw = d[side][1][c];
+    if (fabsf(r - 0.5f) < 1e-4f) return 1.f;
+    Set q;
+    auto mixs = [](const Set& a, const Set& b, float t) { return Set{a.k + t * (b.k - a.k), a.hi + t * (b.hi - a.hi), a.lo + t * (b.lo - a.lo), a.mix + t * (b.mix - a.mix)}; };
+    if (r <= 0.25f) q = mixs(k0, k25, r / 0.25f);
+    else if (r < 0.5f) q = mixs(k25, Set{0, 0, 0, k25.mix}, (r - 0.25f) / 0.25f);
+    else if (r <= 0.75f) q = mixs(Set{0, 0, 0, k75.mix}, k75, (r - 0.5f) / 0.25f);
+    else q = mixs(k75, k100, (r - 0.75f) / 0.25f);
+    double dd = q.mix * (dx.f - dx.s) + (1 - q.mix) * (dw.f - dw.s);
+    double g = q.k * dd;
+    g = g > q.hi ? q.hi : (g < -q.lo ? -q.lo : g);
+    return (float)pow(10.0, g / 20.0);
+  }
+};
+
+// ================================================================ Shaped Distortion, as designed (9.78)
+// model -> (10 Hz high pass) -> Restore -> Gain -> the output stage -> Post Freq (2-pole low pass, 20 Hz - 20 kHz)
+// -> Saturate. Gain sits before the output stage, so the output never passes +2.9 dB until Saturate's softer curve.
+struct FxShapeDist : FxDsp {
+  RefShaper sh;
+  Svf post;
+  float fP = -1;
+  ShRestore rest;
+  FxShapeDist(double s) { sr = s; sh.setSr(s); rest.setSr(s); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);
+    float drive = Clamp(p[1], 0.f, 1.f), gain = p[3] <= -199.f ? 0.f : DbG(p[3]), rs = Clamp(p[4], 0.f, 1.f);
+    bool sat = p[5] > 0.5f;
+    if (p[2] != fP) { fP = p[2]; post.set(sr, 20.0 * pow(1000.0, Clamp(fP, 0.f, 1.f)), 1.4142135623730951); }
+    float lp, bp, hp;
+    sh.prepare(model, drive, sr);
+    for (int i = 0; i < n; i++) {
+      sh.step(model);
+      float x0 = fabsf(L[i]) <= 1e6f ? L[i] : 0.f, x1 = fabsf(R[i]) <= 1e6f ? R[i] : 0.f;   // (a stray inf / NaN must not stick in a filter)
+      float w0 = sh.run(model, x0, 0), w1 = sh.run(model, x1, 1);
+      w0 *= rest.gain(rs, x0, w0, 0);
+      w1 *= rest.gain(rs, x1, w1, 1);
+      float y0 = ShOutStage(gain * w0);
+      float y1 = ShOutStage(gain * w1);
+      post.run(y0, 0, &lp, &bp, &hp); y0 = lp;
+      post.run(y1, 1, &lp, &bp, &hp); y1 = lp;
+      if (sat) { y0 = ShSaturate(y0); y1 = ShSaturate(y1); }
+      L[i] = y0;
+      R[i] = y1;
+    }
+  }
+  void reset() override { sh.clear(); post.clear(); rest.clear(); }
+};
+
+struct FxDriver : FxDsp {
+  Shaper sh;
+  OnePole pre, post;
+  EnvF lim;
+  float lg = 1;
+  FxDriver(double s) { sr = s; pre.set(s, 720); post.set(s, 5200); lim.set(s, 0.5, 120); sh.setSr(s); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);   // (9.76: the design's full model list)
+    float drive = DbG(40.f * Clamp(p[1], 0.f, 1.f)), in = DbG(p[2]), out = p[3] <= -199.f ? 0.f : DbG(p[3]);
+    bool sat = p[4] > 0.5f, limit = p[5] > 0.5f;
+    float comp = 1.f / sqrtf(Max(1.f, drive * 0.5f));
+    float lr = TimeCoef(sr, 1.0);
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++) {
+      float y[2];
+      for (int c = 0; c < 2; c++) {
+        float x = io[c][i] * in;
+        float v = 0.45f * x + pre.hp(x, c) * 1.1f;   // the pedal's mid push before the clipper
+        y[c] = post.lp(sh.run(model, v * drive, c, drive), c) * comp * 1.6f;
+        if (sat) y[c] = Saturate(y[c]);
+      }
+      if (limit) {   // a soft limiter on the output (very fast transients still get through)
+        float e = lim.run(Max(fabsf(y[0]), fabsf(y[1])));
+        float t = e > 0.89f ? 0.89f / e : 1.f;
+        lg += (t < lg ? 0.5f : lr) * (t - lg);
+        y[0] *= lg; y[1] *= lg;
+      }
+      L[i] = y[0] * out;
+      R[i] = y[1] * out;
+    }
+  }
+  void reset() override { sh.clear(); pre.clear(); post.clear(); lim.e = 0; lg = 1; }
+};
+
+struct FxMaul : FxDsp {   // two distorted bands; between them the signal passes through dry
+  Svf lo, hi, loN, hiN;
+  Shaper shL, shH;
+  float k[4] = {-1, -1, -1, -1};
+  FxMaul(double s) { sr = s; shL.setSr(s); shH.setSr(s); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);
+    if (p[1] != k[0] || p[2] != k[1]) { k[0] = p[1]; k[1] = p[2]; lo.set(sr, p[1], 1.414 - 1.36 * Clamp(p[2], 0.f, 1.f)); loN.set(sr, p[1], 1.414); }
+    if (p[5] != k[2] || p[6] != k[3]) { k[2] = p[5]; k[3] = p[6]; hi.set(sr, p[5], 1.414 - 1.36 * Clamp(p[6], 0.f, 1.f)); hiN.set(sr, p[5], 1.414); }
+    float dl = DbG(p[3]), gl = p[4] <= -199.f ? 0.f : DbG(p[4]), dh = DbG(p[7]), gh = p[8] <= -199.f ? 0.f : DbG(p[8]);
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++)
+      for (int c = 0; c < 2; c++) {
+        float x = io[c][i], lp, bp, hp, nl, nb, nh, d1, d2;
+        lo.run(x, c, &lp, &bp, &d1);
+        hi.run(x, c, &d2, &nb, &hp);
+        loN.run(x, c, &nl, &nb, &d1);
+        hiN.run(x, c, &d2, &nb, &nh);
+        float mid = x - nl - nh;
+        io[c][i] = mid + gl * shL.run(model, lp * dl, c, dl) + gh * shH.run(model, hp * dh, c, dh);
+      }
+  }
+  void reset() override { lo.clear(); hi.clear(); loN.clear(); hiN.clear(); shL.clear(); shH.clear(); }
+};
+
+// Ring Mod (9.78, measured): Drive is a gain into a soft clip (half scale at its top), times the
+// oscillator (Pitch 0 = 440 Hz, up to half the sample rate). Noise modes hold a new value every half period.
+struct FxRingModDsp : FxDsp {
+  double ph = 0;
+  float hold = 0, hold2 = 0;
+  Rng rng;
+  Pink pink;
+  FxRingModDsp(double s) { sr = s; }
+  static float Sat(float u) { return ShOddTab(kRmSat, kRmSatN, kRmSatTop, u); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    int mode = Clamp((int)lroundf(p[0]), 0, 6);   // (Sine, Triangle, Sawtooth, Square, Parabola, White noise, Pink noise)
+    double dt = Clamp((double)p[1], 0.1, sr * 0.5) / sr;
+    float g = p[2] <= -199.f ? 0.f : DbG(p[2]);
+    for (int i = 0; i < n; i++) {
+      double t = ph, p0 = ph;
+      float o;
+      switch (mode) {
+        case 0: o = (float)cos(6.283185307179586 * t); break;   // (cos: still sounds at exactly half the sample rate)
+        case 1: o = (float)(t < 0.5 ? 4 * t - 1 : 3 - 4 * t); break;
+        case 2: o = (float)(2 * t - 1 + 8.5 * dt); break;   // (as designed: some dry signal, more at high pitch)
+        case 3: o = t < 0.5 ? 1.f : -1.f; break;
+        case 4: { double x = 2 * t - 1; o = (float)(2 * x * x); break; }   // (with its DC, as designed)
+        case 5: o = hold; break;
+        default: o = hold2; break;
+      }
+      ph += dt;
+      if (mode >= 5) {
+        float wv = rng.white(), pv = pink.run(wv) * kShPinkGain;
+        if (floor(p0 * 2.0) != floor(ph * 2.0)) { hold = wv; hold2 = pv; }
+      }
+      ph -= floor(ph);
+      L[i] = 0.5f * Sat(g * L[i]) * o;
+      R[i] = 0.5f * Sat(g * R[i]) * o;
+    }
+  }
+  void reset() override { ph = 0; hold = hold2 = 0; pink = Pink(); rng = Rng(); }
+};
+
+struct FxDirtyDac : FxDsp {
+  double ph = 1;
+  float hold[2] = {0, 0}, last[2] = {0, 0}, glitch[2] = {0, 0};
+  Biquad aa1, aa2;
+  float kF = -1, kA = -1;
+  OnePole droop;
+  FxDirtyDac(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float f = Clamp(p[0], 1000.f, 10000.f), amt = Clamp(p[1], 0.f, 1.f);
+    if (f != kF || amt != kA) {
+      kF = f; kA = amt;
+      double fc = 20000.0 * pow(f * 0.5 / 20000.0, (double)amt);   // AntiAlias: 20 kHz down to half the DAC's rate
+      aa1.set(0, sr, fc, 0.54); aa2.set(0, sr, fc, 1.31);
+      droop.set(sr, Min(18000.0, f * 1.6));                       // the DAC's soft high-frequency droop
+    }
+    double inc = f / sr;
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++) {
+      ph += inc;
+      bool take = ph >= 1;
+      if (take) ph -= floor(ph);
+      for (int c = 0; c < 2; c++) {
+        if (take) { last[c] = hold[c]; hold[c] = io[c][i]; glitch[c] = (hold[c] - last[c]) * 0.3f; }   // a settling glitch on each new value
+        float y = hold[c] + glitch[c];
+        glitch[c] *= 0.6f;
+        y = droop.lp(y, c);
+        if (amt > 0.001f) y = aa2.run(aa1.run(y, c), c);
+        io[c][i] = y;
+      }
+    }
+  }
+  void reset() override { hold[0] = hold[1] = last[0] = last[1] = glitch[0] = glitch[1] = 0; aa1.clear(); aa2.clear(); droop.clear(); ph = 1; }   // (10.74: the DAC's clock from its start)
+};
+
+struct FxAnalogRingMod : FxDsp {
+  double ph = 0;
+  Biquad tone;
+  float kT = -1;
+  FxAnalogRingMod(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    double f = 440.0 * pow(2.0, Clamp(p[0], -72.f, 72.f) / 12.0);
+    double dt = Clamp(f, 0.1, sr * 0.45) / sr;
+    int mode = Clamp((int)lroundf(p[2]), 0, 3);   // (Sin, Tri, Saw, Square)
+    // 9.76 (as designed): Tone -100 % .. +100 % - darker below the middle (a low pass), brighter above (a high pass)
+    float t = Clamp(p[1], -1.f, 1.f);
+    if (t != kT) {
+      kT = t;
+      if (t < 0) tone.set(0, sr, 20000.0 * pow(0.01, (double)-t), 0.707);
+      else tone.set(1, sr, 20.0 * pow(100.0, (double)t), 0.707);
+    }
+    // 9.76: Drive 0 - 100 % into the multiplier (100 % = 12 dB)
+    float g = DbG(Clamp(p[3], 0.f, 1.f) * 12.f), norm = g > 1.001f ? 1.f / sqrtf(g) : 1.f;
+    for (int i = 0; i < n; i++) {
+      float o = OscShape(mode, ph, dt);
+      ph += dt;
+      if (ph >= 1) ph -= 1;
+      float li = L[i], ri = R[i];
+      if (g > 1.001f) { li = tanhf(li * g) * norm; ri = tanhf(ri * g) * norm; }
+      float l = tanhf(li * o * 1.3f) / 1.3f, r = tanhf(ri * o * 1.3f) / 1.3f;   // a gentle analogue multiplier
+      if (fabsf(t) > 0.001f) { l = tone.run(l, 0); r = tone.run(r, 1); }
+      L[i] = l;
+      R[i] = r;
+    }
+  }
+  void reset() override { tone.clear(); ph = 0; }   // (10.74: the oscillator from its start)
+};
+
+// ================================================================ Dynamics
+struct FxWidthDsp : FxDsp {
+  FxWidthDsp(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float w = Clamp(p[0], 0.f, 1.f), g = p[1] <= -199.f ? 0.f : DbG(p[1]);
+    for (int i = 0; i < n; i++) {
+      float m = (L[i] + R[i]) * 0.5f, s = (L[i] - R[i]) * 0.5f * w;
+      L[i] = (m + s) * g;
+      R[i] = (m - s) * g;
+    }
+  }
+};
+
+struct FxBusComp : FxDsp {   // console bus compressor: RMS-ish detector, stepped attack / release, Auto release
+  float ms = 0, env = 0, slowGr = 0;
+  FxBusComp(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    static const float ratios[3] = {2, 4, 10};
+    static const float atks[6] = {0.1f, 0.3f, 1, 3, 10, 30};
+    static const float rels[4] = {150, 350, 650, 1250};   // (9.76: the design's 0.15, 0.35, 0.65 and 1.25 s)
+    float thr = p[0], ratio = ratios[Clamp((int)lroundf(p[1]), 0, 2)];
+    float at = TimeCoef(sr, atks[Clamp((int)lroundf(p[2]), 0, 5)]);
+    int rk = Clamp((int)lroundf(p[3]), 0, 4);
+    float mk = DbG(p[4]);
+    bool limit = p[5] > 0.5f;
+    float dc = TimeCoef(sr, 2.0), sc = TimeCoef(sr, 400.0);
+    float maxGr = 0;
+    for (int i = 0; i < n; i++) {
+      float d = Max(fabsf(L[i]), fabsf(R[i]));
+      ms += dc * (d * d - ms);
+      float lv = GainDb(sqrtf(ms) * 1.41f);
+      float over = lv - thr;
+      if (limit && over > 0) over = 10.f * tanhf(over / 10.f);   // the detector saturates: attacks come through more openly
+      float want = over > 1 ? (over - 0.5f) * (1 - 1 / ratio) : over > -1 ? (over + 1) * (over + 1) * 0.25f * (1 - 1 / ratio) : 0.f;
+      float rt;
+      if (rk < 4) rt = TimeCoef(sr, rels[rk]);
+      else {   // Auto: quick release after short peaks, slow after sustained compression
+        slowGr += sc * (env - slowGr);
+        rt = TimeCoef(sr, slowGr > 3 ? 900.0 : 150.0);
+      }
+      env += (want > env ? at : rt) * (want - env);
+      float g = DbG(-env) * mk;
+      L[i] *= g;
+      R[i] *= g;
+      maxGr = Max(maxGr, env);
+    }
+    gr = maxGr;
+  }
+  void reset() override { ms = env = slowGr = 0; }
+};
+
+struct FxVcaComp : FxDsp {
+  float env = 0;
+  FxVcaComp(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float in = DbG(p[0]), thr = p[1], ratio = Clamp(p[2], 1.f, 50.f), out = DbG(p[5]);
+    float at = TimeCoef(sr, Clamp(p[3], 0.1f, 100.f)), rt = TimeCoef(sr, Clamp(p[4], 10.f, 2000.f));
+    float maxGr = 0;
+    for (int i = 0; i < n; i++) {
+      float l = L[i] * in, r = R[i] * in;
+      float over = GainDb(Max(fabsf(l), fabsf(r))) - thr;
+      float want = over > 0 ? over * (1 - 1 / ratio) : 0.f;
+      env += (want > env ? at : rt) * (want - env);
+      float g = DbG(-env) * out;
+      L[i] = l * g;
+      R[i] = r * g;
+      maxGr = Max(maxGr, env);
+    }
+    gr = maxGr;
+  }
+  void reset() override { env = 0; }
+};
+
+struct FxEnvShaper : FxDsp {
+  TransientCore tc[2];
+  FxEnvShaper(double s) { sr = s; for (int c = 0; c < 2; c++) tc[c].setTimes(s, 0.2, 40, 12, 300); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float thr = DbG(-10.f - 50.f * Clamp(p[0], 0.f, 1.f));   // Sensitivity: how quiet a peak may be and still count
+    float a = Clamp(p[1], -1.f, 1.f), s = Clamp(p[2], -1.f, 1.f), g = p[3] <= -199.f ? 0.f : DbG(p[3]);
+    bool linked = p[4] > 0.5f;
+    for (int i = 0; i < n; i++) {
+      if (linked) {
+        float k = tc[0].run(Max(fabsf(L[i]), fabsf(R[i])), a, s, thr);
+        L[i] *= k * g;
+        R[i] *= k * g;
+      } else {
+        L[i] *= tc[0].run(L[i], a, s, thr) * g;
+        R[i] *= tc[1].run(R[i], a, s, thr) * g;
+      }
+    }
+  }
+  void reset() override { tc[0].clear(); tc[1].clear(); }
+};
+
+struct FxDrumDyn : FxDsp {
+  TransientCore tc[2];
+  int fastNow = -1;
+  FxDrumDyn(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    int fast = p[2] > 0.5f;
+    if (fast != fastNow) {   // Fast: short transients (quick detector); off: longer ones
+      fastNow = fast;
+      for (int c = 0; c < 2; c++) {
+        if (fast) tc[c].setTimes(sr, 0.05, 12, 4, 90);
+        else tc[c].setTimes(sr, 0.8, 60, 30, 450);
+      }
+    }
+    // 9.76 (the design's SChain: "Use a merged mono sidechain for each channel"): on, both channels follow one detector
+    // fed with the mono sum; off, each channel follows its own
+    bool mono = p[3] > 0.5f;
+    float a = Clamp(p[0], -1.f, 1.f), s = Clamp(p[1], -1.f, 1.f);
+    for (int i = 0; i < n; i++) {
+      if (mono) {
+        float k = tc[0].run(0.5f * fabsf(L[i] + R[i]), a, s, DbG(-45));
+        L[i] *= k;
+        R[i] *= k;
+      } else {
+        L[i] *= tc[0].run(fabsf(L[i]), a, s, DbG(-45));
+        R[i] *= tc[1].run(fabsf(R[i]), a, s, DbG(-45));
+      }
+    }
+  }
+  void reset() override { tc[0].clear(); tc[1].clear(); }
+};
+
+// ================================================================ EQ
+struct FxDjEq : FxDsp {
+  Biquad b[3];
+  float k[4] = {-99, -99, -99, -99};
+  FxDjEq(double s) { sr = s; }
+  static void design(Biquad* q, double sr, const float* p) {
+    q[0].set(4, sr, 100, 0.7, p[0]);
+    q[1].set(2, sr, p[2], 0.7, p[1]);
+    q[2].set(5, sr, 8000, 0.7, p[3]);
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    // 10.72: knobs that moved glide over the block in 32-sample steps (the gains in dB, the frequency geometrically; a jump clicked)
+    bool moved = memcmp(k, p, sizeof k) != 0, first = k[2] < 0;
+    float k0[4];
+    memcpy(k0, k, sizeof k0);
+    for (int o = 0; o < n; o += 32) {
+      int c = Min(32, n - o);
+      if (moved) {
+        float t = first ? 1.f : (float)(o + c) / n, q[4];
+        for (int j = 0; j < 4; j++) q[j] = j == 2 ? k0[2] * powf(p[2] / k0[2], t) : k0[j] + (p[j] - k0[j]) * t;
+        if (t >= 1.f) memcpy(q, p, sizeof q);
+        memcpy(k, q, sizeof k);
+        design(b, sr, q);
+      }
+      for (int i = o; i < o + c; i++) {
+        L[i] = b[2].run(b[1].run(b[0].run(L[i], 0), 0), 0);
+        R[i] = b[2].run(b[1].run(b[0].run(R[i], 1), 1), 1);
+      }
+    }
+  }
+  float response(const float* p, float hz) override { Biquad q[3]; design(q, sr, p); return q[0].mag(sr, hz) * q[1].mag(sr, hz) * q[2].mag(sr, hz); }
+  void reset() override { for (auto& q : b) q.clear(); for (float& x : k) x = -99; }   // 10.75: (no glide from the last settings)
+};
+
+struct FxHiLo : FxDsp {   // tilt: complementary shelves at the crossover
+  Biquad lo, hi;
+  float k[2] = {-99, -99};
+  FxHiLo(double s) { sr = s; }
+  static void design(Biquad& lo, Biquad& hi, double sr, const float* p) {
+    float db = 12.f * Clamp(p[1], -1.f, 1.f);
+    lo.set(4, sr, p[0], 0.5, -db);
+    hi.set(5, sr, p[0], 0.5, db);
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (p[0] != k[0] || p[1] != k[1]) { k[0] = p[0]; k[1] = p[1]; design(lo, hi, sr, p); }
+    for (int i = 0; i < n; i++) {
+      L[i] = hi.run(lo.run(L[i], 0), 0);
+      R[i] = hi.run(lo.run(R[i], 1), 1);
+    }
+  }
+  float response(const float* p, float hz) override { Biquad a, b; design(a, b, sr, p); return a.mag(sr, hz) * b.mag(sr, hz); }
+  void reset() override { lo.clear(); hi.clear(); }
+};
+
+struct FxVariEq : FxDsp {
+  Biquad b;
+  float k[4] = {-99, -99, -99, -99};
+  FxVariEq(double s) { sr = s; }
+  static void design(Biquad& b, double sr, const float* p) {
+    static const int types[9] = {2, 4, 5, 0, 8, 3, 1, 6, 7};   // Bell, Low Shelf, High Shelf, LPF, BPF, BPF (0 dB), HPF, Notch, Allpass
+    int t = Clamp((int)lroundf(p[0]), 0, 8);
+    b.set(types[t], sr, p[1], Clamp(p[3], 0.1f, 10.f), t <= 2 ? p[2] : 0.f);   // Gain: only the bell and the shelves
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (memcmp(k, p, sizeof k)) { memcpy(k, p, sizeof k); design(b, sr, p); }
+    for (int i = 0; i < n; i++) { L[i] = b.run(L[i], 0); R[i] = b.run(R[i], 1); }
+  }
+  float response(const float* p, float hz) override { Biquad q; design(q, sr, p); return q.mag(sr, hz); }
+  void reset() override { b.clear(); }
+};
+
+struct FxEnhancer : FxDsp {   // harmonics generated from the band above Frequency, filtered again and added
+  Biquad h1, h2;
+  EnvF env[2];
+  float kF = -1;
+  int kM = -1;
+  FxEnhancer(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    static const float atk[4] = {25, 8, 2.5f, 0.4f}, rel[4] = {500, 160, 50, 15};   // Mode I (slowest) .. IV (fastest)
+    if (p[0] != kF) { kF = p[0]; h1.set(1, sr, kF, 0.707); h2.set(1, sr, kF, 0.707); }
+    int m = Clamp((int)lroundf(p[1]), 0, 3);
+    if (m != kM) { kM = m; env[0].set(sr, atk[m], rel[m]); env[1].set(sr, atk[m], rel[m]); }
+    float amt = Clamp(p[2], 0.f, 1.f) * 2.f;
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++)
+      for (int c = 0; c < 2; c++) {
+        float x = io[c][i];
+        float h = h1.run(x, c);
+        float e = env[c].run(h) + 1e-5f;
+        float u = Clamp(h / e, -4.f, 4.f);
+        float harm = e * (0.6f * fabsf(u) + 0.5f * u * u * u / (1 + u * u));   // even + odd products, no straight copy
+        io[c][i] = x + amt * h2.run(harm, c);
+      }
+  }
+  void reset() override { h1.clear(); h2.clear(); env[0].e = env[1].e = 0; }
+};
+
+// ================================================================ Filters
+static inline float SvfK(float res) { return 2.f - 1.95f * Clamp(res, 0.f, 1.f); }
+
+struct FxModFilter : FxDsp {
+  Svf f;
+  EnvF env;
+  int cnt = 0;
+  float kA = -1, kD = -1;
+  FxModFilter(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (p[3] != kA || p[4] != kD) { kA = p[3]; kD = p[4]; env.set(sr, Clamp(p[3], 0.1f, 1000.f), Clamp(p[4], 1.f, 10000.f)); }   // (9.76: the design's ranges)
+    int mode = Clamp((int)lroundf(p[2]), 0, 4);
+    float k = SvfK(p[1]), depth = Clamp(p[5], -1.f, 1.f);
+    for (int i = 0; i < n; i++) {
+      float e = env.run(Max(fabsf(L[i]), fabsf(R[i])));
+      if (cnt-- <= 0) {   // the envelope moves the cutoff up to 6 octaves either way
+        cnt = 8;
+        f.set(sr, Clamp(p[0] * powf(2.f, depth * 6.f * Min(e * 1.5f, 1.f)), 20.f, 20000.f), k);
+      }
+      float io[2] = {tanhf(L[i] * 0.8f) * 1.25f, tanhf(R[i] * 0.8f) * 1.25f};
+      for (int c = 0; c < 2; c++) {
+        float lp, bp, hp, y;
+        f.run(io[c], c, &lp, &bp, &hp);
+        switch (mode) {
+          case 0: y = lp; break;
+          case 1: y = bp * k; break;
+          case 2: y = hp; break;
+          case 3: y = lp - hp; break;
+          default: y = lp + hp; break;
+        }
+        io[c] = y;
+      }
+      L[i] = io[0];
+      R[i] = io[1];
+    }
+  }
+  float response(const float* p, float hz) override {
+    static const int map[5] = {0, 1, 2, 3, 4};
+    return SvfMag(hz, p[0], SvfK(p[1]), map[Clamp((int)lroundf(p[2]), 0, 4)]);
+  }
+  void reset() override { f.clear(); env.e = 0; cnt = 0; }
+};
+
+struct FxComb : FxDsp {
+  DelayLine dl[2];
+  float y1[2] = {0, 0};
+  FxComb(double s) { sr = s; dl[0].init((int)(s / 15)); dl[1].init((int)(s / 15)); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float drive = DbG(p[0]);
+    double T = Clamp(sr / Clamp((double)p[1], 20.0, sr * 0.45), 2.0, (double)dl[0].size() - 4);   // (9.76: up to +72 st)
+    float fb = Clamp(p[2], 0.f, 1.f) * 0.985f * (p[3] > 0.5f ? -1.f : 1.f);
+    float norm = 1.f - 0.75f * fabsf(fb);
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++)
+      for (int c = 0; c < 2; c++) {
+        float back = dl[c].at(T);
+        float y = io[c][i] * drive + fb * tanhf(back);
+        dl[c].push(Flush(y));
+        io[c][i] = y * norm;
+      }
+  }
+  void reset() override { dl[0].clear(); dl[1].clear(); }
+};
+
+// the vintage filters: a 4-stage non-linear ladder whose taps are mixed into each Mode's response, plus extra poles after it
+struct FxVintage : FxDsp {
+  int model, modeNow = -1;
+  float loopC[5] = {0, 0, 0, 0, 1}, postC[5] = {1, 0, 0, 0, 0};
+  int postN = 0;
+  float postRatio = 1;
+  float st[2][4] = {}, ps[2][4] = {}, fbz[2] = {0, 0}, xin[2] = {0, 0};
+  float kmax = 4, fbHp = 0;
+  FxVintage(double s, int t) {
+    sr = s;
+    model = t;
+    switch (t) {   // the circuits' characters
+      case FX_F303: kmax = 3.3f; fbHp = 110; break;
+      case FX_FHOOVER: kmax = 4.4f; break;
+      case FX_FGRANDAD: kmax = 4.1f; break;
+      case FX_FFATTY: kmax = 4.25f; break;
+      case FX_FGENIUS: kmax = 3.85f; break;
+      default: kmax = 4.6f; break;   // Japan
+    }
+  }
+  // polynomials in G = 1 / (1 + s) (one ladder stage): L / N = G, H = 1 - G, A = 2G - 1, P2 = 2(G - G^2)
+  static int Mul(float* a, int na, const float* b, int nb) {
+    float r[9] = {};
+    for (int i = 0; i <= na; i++)
+      for (int j = 0; j <= nb; j++) if (i + j < 9) r[i + j] += a[i] * b[j];
+    int n = Min(na + nb, 8);
+    for (int i = 0; i <= n; i++) a[i] = r[i];
+    return n;
+  }
+  void setMode(int m) {
+    modeNow = m;
+    const char* s = FxInfo(model).p[0].items;
+    for (int i = 0; i < m && s && *s; i++) { const char* bar = strchr(s, '|'); s = bar ? bar + 1 : s + strlen(s); }
+    char name[32];
+    int len = 0;
+    while (s && s[len] && s[len] != '|' && len < 31) { name[len] = s[len]; len++; }
+    name[len] = 0;
+    // 9.75 (the design's mode names): B = band pass (as P); a few named modes are spelled as poles here
+    bool notch = !strcmp(name, "Notch");
+    if (!strcmp(name, "Low Pass")) strcpy(name, "N4");
+    else if (!strcmp(name, "High Pass")) strcpy(name, "H4");
+    else if (!strcmp(name, "Band Pass")) strcpy(name, "P4");
+    else if (notch) name[0] = 0;
+    bool sep = strstr(name, "SEP") != nullptr;
+    float lp[9] = {1}, pp[9] = {1};
+    int ln = 0, pn = 0;
+    if (notch) { lp[0] = 1; lp[1] = -2; lp[2] = 2; ln = 2; }   // 1 - 2G + 2G^2 (the ladder's notch mix)
+    bool hasH = false;
+    postRatio = 1;
+    for (char* t = name; *t;) {
+      while (*t == '+' || *t == ' ') t++;
+      char L = *t;
+      if (L == 'S' || L == 'T' || !L) break;
+      if (L == 'B') L = 'P';
+      t++;
+      int pow1 = 1;
+      if (*t >= '1' && *t <= '9') pow1 = *t++ - '0';
+      char variant = 0;
+      if (*t == 'A' || *t == 'B') variant = *t++;
+      float f[3] = {0, 1, 0};
+      int fn = 1, reps = pow1;
+      if (L == 'H') { f[0] = 1; f[1] = -1; hasH = true; }
+      else if (L == 'A') { f[0] = -1; f[1] = 2; }
+      else if (L == 'P') { f[0] = 0; f[1] = 2; f[2] = -2; fn = 2; reps = Max(1, pow1 / 2); }
+      for (int r = 0; r < reps; r++) {
+        bool inLoop = (L == 'N' || !sep) && !variant && ln + fn <= 4;
+        if (inLoop) ln = Mul(lp, ln, f, fn);
+        else if (pn + fn <= 4) {
+          pn = Mul(pp, pn, f, fn);
+          if (variant) postRatio = variant == 'A' ? 0.5f : 2.f;
+        }
+      }
+    }
+    if (sep) postRatio = hasH ? 0.5f : 2.f;
+    for (int i = 0; i < 5; i++) { loopC[i] = i <= ln ? lp[i] : 0.f; postC[i] = i <= pn ? pp[i] : 0.f; }
+    postN = pn;
+  }
+  float nl(float x) const {
+    switch (model) {
+      case FX_F303: return x > 0 ? tanhf(x) : tanhf(x * 0.85f) / 0.85f;
+      case FX_FFATTY: return x / (1 + fabsf(x));
+      default: return tanhf(x);
+    }
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    int m = (int)lroundf(p[0]);
+    if (m != modeNow) setMode(m);
+    double fc = Clamp((double)p[1], 20.0, 18000.0);
+    double sr2 = sr * 2;   // twice oversampled
+    float g = (float)(1.0 - exp(-kTwoPi * Min(fc, sr2 * 0.24) / sr2));
+    float gp = (float)(1.0 - exp(-kTwoPi * Min(fc * postRatio, sr2 * 0.24) / sr2));
+    float hpA = fbHp > 0 ? (float)(1.0 - exp(-kTwoPi * fbHp / sr2)) : 0.f;
+    float k = kmax * Clamp(p[2], 0.f, 1.f);
+    float drv = p[3] <= -199.f ? 0.f : DbG(p[3]);
+    float outG = 1.f / Max(drv, 0.25f);
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++)
+      for (int c = 0; c < 2; c++) {
+        float x = io[c][i] * drv, acc = 0;
+        for (int o = 0; o < 2; o++) {
+          float xi = o == 0 ? 0.5f * (xin[c] + x) : x;
+          float fb = st[c][3];
+          if (hpA > 0) { fbz[c] += hpA * (fb - fbz[c]); fb -= fbz[c]; }
+          if (model == FX_FJAPAN) fb = Clamp(fb * 1.2f, -0.9f, 0.9f);
+          else if (model == FX_FGENIUS) fb = tanhf(fb * 1.5f) / 1.5f;
+          float u = nl(xi - k * fb);
+          float y[5] = {u, 0, 0, 0, 0};
+          float in = u;
+          for (int s = 0; s < 4; s++) {
+            st[c][s] = Flush(st[c][s] + g * (nl(in) - nl(st[c][s])));
+            in = y[s + 1] = st[c][s];
+          }
+          float out = 0;
+          for (int s = 0; s < 5; s++) out += loopC[s] * y[s];
+          if (postN > 0) {   // the extra poles outside the loop
+            float q[5] = {out, 0, 0, 0, 0}, v = out;
+            for (int s = 0; s < postN; s++) { ps[c][s] = Flush(ps[c][s] + gp * (v - ps[c][s])); v = q[s + 1] = ps[c][s]; }
+            out = 0;
+            for (int s = 0; s <= postN; s++) out += postC[s] * q[s];
+          }
+          acc += out;
+        }
+        xin[c] = x;
+        io[c][i] = acc * 0.5f * outG * (1 + 0.15f * k);
+      }
+  }
+  void reset() override { memset(st, 0, sizeof st); memset(ps, 0, sizeof ps); fbz[0] = fbz[1] = xin[0] = xin[1] = 0; }
+};
+
+struct FxMorphFilter : FxDsp {   // Mode blends low pass (0 %), band pass (50 %) and high pass (100 %)
+  Svf f;
+  float k0 = -1, k1 = -1;
+  FxMorphFilter(double s) { sr = s; }
+  static void mix(float m, float* a, float* b, float* c) {
+    m = Clamp(m, 0.f, 1.f);
+    if (m < 0.5f) { *a = 1 - 2 * m; *b = 2 * m; *c = 0; }
+    else { *a = 0; *b = 2 - 2 * m; *c = 2 * m - 1; }
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float k = SvfK(p[1]);
+    if (p[0] != k0 || p[1] != k1) { k0 = p[0]; k1 = p[1]; f.set(sr, p[0], k); }
+    float a, b, c;
+    mix(p[2], &a, &b, &c);
+    for (int i = 0; i < n; i++) {
+      float lp, bp, hp;
+      f.run(L[i], 0, &lp, &bp, &hp);
+      L[i] = a * lp + b * bp * k + c * hp;
+      f.run(R[i], 1, &lp, &bp, &hp);
+      R[i] = a * lp + b * bp * k + c * hp;
+    }
+  }
+  float response(const float* p, float hz) override {
+    float a, b, c, k = SvfK(p[1]);
+    mix(p[2], &a, &b, &c);
+    double w = hz / Max(20.f, p[0]), dr = 1 - w * w, di = k * w;
+    double nr = a - c * w * w, ni = b * k * w;
+    return (float)sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  void reset() override { f.clear(); }
+};
+
+// ================================================================ FX
+struct Hilbert {   // two all-pass chains 90 degrees apart (Niemitalo's coefficients)
+  float sa[4][4] = {}, sb[4][4] = {}, dly = 0;
+  static float ap(float x, float c, float* s) { float y = c * (x + s[3]) - s[1]; s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y; return y; }
+  void run(float x, float* i, float* q) {
+    static const float A[4] = {0.6923878f * 0.6923878f, 0.9360654322959f * 0.9360654322959f, 0.9882295226860f * 0.9882295226860f, 0.9987488452737f * 0.9987488452737f};
+    static const float B[4] = {0.4021921162426f * 0.4021921162426f, 0.8561710882420f * 0.8561710882420f, 0.9722909545651f * 0.9722909545651f, 0.9952884791278f * 0.9952884791278f};
+    float a = x, b = x;
+    for (int k = 0; k < 4; k++) { a = ap(a, A[k], sa[k]); b = ap(b, B[k], sb[k]); }
+    *i = dly;
+    dly = a;
+    *q = b;
+  }
+  void clear() { memset(sa, 0, sizeof sa); memset(sb, 0, sizeof sb); dly = 0; }
+};
+
+struct FxFreqShift : FxDsp {
+  Hilbert h[2];
+  double ph = 0;
+  FxFreqShift(double s) { sr = s; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    double inc = Clamp((double)p[0], -sr * 0.45, sr * 0.45) / sr;
+    float amp = Clamp(p[1], 0.f, 1.f);
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++) {
+      ph += inc;
+      ph -= floor(ph);
+      float cs = (float)cos(kTwoPi * ph), sn = (float)sin(kTwoPi * ph);
+      for (int c = 0; c < 2; c++) {
+        float re, im;
+        h[c].run(io[c][i], &re, &im);
+        io[c][i] = (re * cs + im * sn) * amp;   // the upper sideband only
+      }
+    }
+  }
+  void reset() override { h[0].clear(); h[1].clear(); ph = 0; }   // 10.75: (the shift's phase from its start)
+};
+
+struct FxAmber : FxDsp {   // bucket-brigade ensemble: 2-3 modulated voices from the mono input
+  struct Mode { int voices; float base[3], rate, depth, vib, vibDepth; };
+  DelayLine dl;
+  double ph = 0, vph = 0;
+  OnePole bbd, hp;
+  Biquad dark;
+  FxAmber(double s) { sr = s; dl.init((int)(s * 0.05)); bbd.set(s, 9000); hp.set(s, 150); dark.set(0, s, 3500, 0.8); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    static const Mode modes[6] = {
+        {3, {6, 8, 10}, 0.62f, 1.5f, 6.0f, 0.25f}, {3, {5, 7, 9}, 0.8f, 2.0f, 5.5f, 0.3f}, {3, {7, 7.5f, 8}, 0.5f, 2.5f, 7.0f, 0.2f},
+        {2, {8, 8, 0}, 0.4f, 2.5f, 0, 0}, {2, {6, 6.5f, 0}, 1.2f, 1.2f, 9.0f, 0.15f}, {2, {7, 7, 0}, 0.9f, 3.0f, 0, 0}};
+    const Mode& m = modes[Clamp((int)lroundf(p[0]), 0, 5)];
+    float speed = powf(2.f, (Clamp(p[1], 0.f, 1.f) - 0.5f) * 4.f), spread = Clamp(p[2], 0.f, 1.f);
+    bool bright = p[3] > 0.5f;
+    double inc = m.rate * speed / sr, vinc = m.vib * speed / sr;
+    static const float pan3[3] = {-1, 1, 0};
+    for (int i = 0; i < n; i++) {
+      float x = (L[i] + R[i]) * 0.5f;
+      dl.push(x);
+      ph += inc; if (ph >= 1) ph -= 1;
+      vph += vinc; if (vph >= 1) vph -= 1;
+      float v = m.vibDepth * (float)sin(kTwoPi * vph);
+      float wl = 0, wr = 0;
+      for (int k = 0; k < m.voices; k++) {
+        double t = ph + (double)k / m.voices;
+        t -= floor(t);
+        float tri = (float)(t < 0.5 ? 4 * t - 1 : 3 - 4 * t);
+        float ms = m.base[k] + m.depth * tri + v;
+        float w = dl.at(Max(1.0, ms * 0.001 * sr));
+        float pn = pan3[k] * spread;   // Spread pans the voices
+        wl += w * (0.5f - 0.5f * pn);
+        wr += w * (0.5f + 0.5f * pn);
+      }
+      float g = 1.6f / m.voices;
+      wl = bbd.lp(tanhf(wl * g), 0);
+      wr = bbd.lp(tanhf(wr * g), 1);
+      if (!bright) { wl = dark.run(hp.hp(wl, 0), 0); wr = dark.run(hp.hp(wr, 1), 1); }   // the string machine's fixed tone filters
+      L[i] = L[i] * 0.7f + wl * 0.8f;
+      R[i] = R[i] * 0.7f + wr * 0.8f;
+    }
+  }
+  void reset() override { dl.clear(); bbd.clear(); hp.clear(); dark.clear(); ph = vph = 0; }   // (10.74: the LFOs from their start)
+};
+
+struct FxPhaseMod : FxDsp {   // 4 sines, phase-modulated by the input; their level follows the input
+  double ph[4] = {0, 0, 0, 0};
+  EnvF env;
+  FxPhaseMod(double s) { sr = s; env.set(s, 2, 150); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    static const float offs[3][4] = {{0, -12, 12, -5}, {0, -11, 12, 7}, {0, 11, -12, -4}};   // Spread at 100 %
+    // 9.76: Stack runs smoothly from 1 to 4 sines, as designed knob (the next sine fades in between the steps)
+    const float sf = Clamp(p[1], 0.f, 3.f);
+    const int full = (int)sf, stack = Min(4, full + 2);
+    float w[4];
+    for (int k = 0; k < 4; k++) w[k] = k <= full ? 1.f : k == full + 1 ? sf - full : 0.f;
+    int mode = Clamp((int)lroundf(p[3]), 0, 2);
+    float spread = Clamp(p[2], 0.f, 1.f), width = Clamp(p[4], 0.f, 1.f), depth = Clamp(p[5], 0.f, 1.f) * 4.f;
+    double f0 = 261.6256 * pow(2.0, Clamp(p[0], -48.f, 48.f) / 12.0);
+    double inc[4];
+    float pl[4], pr[4];
+    static const float pans[4] = {0, -1, 1, -0.4f};
+    for (int k = 0; k < 4; k++) {
+      inc[k] = Min(f0 * pow(2.0, offs[mode][k] * spread / 12.0), sr * 0.45) / sr;
+      float pn = pans[k] * width;
+      pl[k] = sqrtf(0.5f - 0.5f * pn);
+      pr[k] = sqrtf(0.5f + 0.5f * pn);
+    }
+    float norm = 1.f / sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] + w[3] * w[3]);
+    for (int i = 0; i < n; i++) {
+      float x = (L[i] + R[i]) * 0.5f;
+      float e = env.run(x);
+      float l = 0, r = 0;
+      for (int k = 0; k < stack; k++) {
+        ph[k] += inc[k];
+        ph[k] -= floor(ph[k]);
+        float s = (float)sin(kTwoPi * ph[k] + depth * 3.14159265f * x) * w[k];
+        l += s * pl[k];
+        r += s * pr[k];
+      }
+      float a = Min(e * 2.f, 1.f) * norm;
+      L[i] = l * a;
+      R[i] = r * a;
+    }
+  }
+  void reset() override { for (double& x : ph) x = 0; env.e = 0; }
+};
+
+struct FxFreezer : FxDsp {   // Gate on: record Loop Length beats, then loop its grains
+  float* buf[2] = {nullptr, nullptr};
+  int cap = 0, len = 0, wpos = 0;
+  bool gate = false, rec = false, filled = false;
+  double gpos = 0, ph = 0, oph = 0;
+  int gIdx = 0, oIdx = 0, xf = 0, xfLen = 1;
+  FxFreezer(double s) {
+    sr = s;
+    cap = (int)(s * 32) + 8;   // 32 s (8 notes at 60 bpm)
+    for (int c = 0; c < 2; c++) buf[c] = (float*)calloc(cap, sizeof(float));
+  }
+  ~FxFreezer() { free(buf[0]); free(buf[1]); }
+  float rd(int c, double pos) const {
+    if (len <= 1) return 0;
+    pos = fmod(pos, (double)len);
+    if (pos < 0) pos += len;
+    int i = (int)pos;
+    float f = (float)(pos - i);
+    return buf[c][i] + (buf[c][(i + 1) % len] - buf[c][i]) * f;
+  }
+  void process(float* L, float* R, int n, const float* p, double tempo) override {
+    bool g = p[0] > 0.5f;
+    if (g && !gate) {   // gated: start recording
+      double beats = kFreezeBeats[Clamp((int)lroundf(p[1]), 0, 15)];   // (9.76: the design's 1/64T .. 8 notes)
+      len = Clamp((int)(beats * 60.0 / Max(20.0, tempo) * sr), 64, cap);
+      wpos = 0; rec = true; filled = false;
+      gpos = ph = 0; gIdx = 0; xf = 0;
+    }
+    if (!g) rec = filled = false;
+    gate = g;
+    double G = Clamp(p[2] * 0.001 * sr, 32.0, (double)Max(32, len));
+    float speed = Clamp(p[3], 0.f, 1.f), smooth = Clamp(p[4], 0.f, 1.f), rate = Clamp(p[5], -1.f, 1.f);
+    int nG = Max(1, (int)(len / G));
+    xfLen = Max(1, (int)(smooth * G * 0.5));
+    for (int i = 0; i < n; i++) {
+      if (rec) {   // pass the input through while the loop fills
+        buf[0][wpos] = L[i]; buf[1][wpos] = R[i];
+        if (++wpos >= len) { rec = false; filled = true; }
+        continue;
+      }
+      if (!filled) continue;
+      gpos += speed;   // Speed: how fast playback moves on through the grains
+      if (gpos >= len) gpos -= len;
+      ph += rate;      // Scratch: the playback rate within the grain (back, still, forward)
+      bool wrap = false;
+      if (ph >= G) { ph -= G; wrap = true; }
+      else if (ph < 0) { ph += G; wrap = true; }
+      if (wrap) {   // the next grain (crossfaded by Smoothing)
+        oIdx = gIdx; oph = ph + (rate >= 0 ? G : -G);
+        gIdx = Clamp((int)(gpos / G), 0, nG - 1);
+        xf = xfLen;
+      }
+      double base = gIdx * G;
+      float l = rd(0, base + ph), r = rd(1, base + ph);
+      if (xf > 0) {
+        float a = (float)xf / xfLen;
+        double ob = oIdx * G;
+        oph += rate;
+        l = l * (1 - a) + rd(0, ob + oph) * a;
+        r = r * (1 - a) + rd(1, ob + oph) * a;
+        xf--;
+      }
+      L[i] = l;
+      R[i] = r;
+    }
+  }
+  void reset() override { rec = filled = gate = false; }
+};
+
+struct FxBloom : FxDsp {   // character delay: Digital / BBD / Tape, Freeze, reverse, ping-pong
+  DelayLine dl[2];
+  OnePole tone, dc;
+  Rng rng;
+  double wow = 0, flut = 0, rc = 0, bbdPh = 0;
+  float hold[2] = {0, 0}, kTone = -1, kTone2 = -1;
+  int kModel = -1;
+  double Tcur = -1, Tnew = 0;   // 10.72: a new delay time crossfades in over 20 ms (as the Delay's)
+  int xf = 0;
+  FxBloom(double s) { sr = s; dl[0].init((int)(s * 8.4)); dl[1].init((int)(s * 8.4)); dc.set(s, 12); }   // (9.76: up to 4 s)
+  void process(float* L, float* R, int n, const float* p, double tempo) override {
+    int model = Clamp((int)lroundf(p[0]), 0, 2);
+    float t = Clamp(p[1], 0.f, 1.f);
+    double T = p[3] > 0.5f ? kFxNoteBeats[Clamp((int)lroundf(p[2]), 0, kFxNotes - 1)] * 60.0 / Max(20.0, tempo) * sr : p[8] * 0.001 * sr;
+    T = Clamp(T, 4.0, sr * 4.0);
+    float fb = Clamp(p[4], 0.f, 1.f);
+    bool freeze = p[5] > 0.5f, rev = p[6] > 0.5f, pong = p[7] > 0.5f;
+    if (model != kModel || t != kTone || T != kTone2) {
+      kModel = model; kTone = t; kTone2 = (float)T;
+      double fc = model == 0 ? 3000 + 17000 * t : model == 1 ? 2500 + 9000 * t : 16000 * (1 - 0.8 * t);
+      tone.set(sr, fc);
+    }
+    float bits = model == 0 ? powf(2.f, 7.f + 12.f * t) : 0.f;                 // Digital: vintage (coarse) to modern
+    double stages = 256.0 * pow(2.0, 4.0 * t);                                // BBD: the number of stages sets its clock
+    double bbdInc = Min(1.0, stages / (2.0 * T / sr) / sr);
+    float hiss = model == 2 ? DbG(-84.f + 34.f * t) : 0.f;
+    double winc = 0.55 / sr, finc = 6.3 / sr;
+    int fade = Max(1, (int)(0.005 * sr));
+    const double T1 = T;
+    const int xfLen = Max(1, (int)(0.02 * sr));
+    if (Tcur < 0) Tcur = T1;
+    for (int i = 0; i < n; i++) {
+      if (xf == 0 && fabs(T1 - Tcur) > 0.5) { Tnew = T1; xf = xfLen; }
+      const float xa = xf > 0 ? 1.f - (float)xf / xfLen : 0.f;
+      T = Tcur;
+      double d = T, dn = Tnew, wf = 1;
+      if (model == 2) {   // Tape: wow and flutter
+        wow += winc; flut += finc; wow -= floor(wow); flut -= floor(flut);
+        wf = 1 + t * (0.003 * sin(kTwoPi * wow) + 0.0008 * sin(kTwoPi * flut));
+        d *= wf;
+      }
+      float w = 1;
+      if (rev) {   // Direction: each slice of the line plays backwards
+        rc += 1;
+        if (rc >= T) rc -= T;
+        d = 2 * rc + 1;
+        w = Min(1.f, Min((float)rc / fade, (float)(T - rc) / fade));
+      }
+      d = Clamp(d, 1.0, (double)dl[0].size() - 8);
+      float o[2] = {dl[0].at(d) * w, dl[1].at(d) * w};
+      if (xf > 0) {
+        if (rev) { Tcur = Tnew; xf = 0; }   // (reversed slices: the new length starts with the next slice)
+        else {
+          dn = Clamp(dn * wf, 1.0, (double)dl[0].size() - 8);
+          for (int c = 0; c < 2; c++) o[c] += xa * (dl[c].at(dn) - o[c]);
+          if (--xf == 0) Tcur = Tnew;
+        }
+      }
+      if (!freeze) {
+        bool takeB = false;
+        if (model == 1) { bbdPh += bbdInc; if (bbdPh >= 1) { bbdPh -= 1; takeB = true; } }
+        for (int c = 0; c < 2; c++) {
+          float y = o[c];
+          if (model == 1) { if (takeB || bbdInc >= 1) hold[c] = y; y = hold[c]; }   // the BBD's clock (aliasing at low settings)
+          y = tone.lp(y, c);
+          if (model == 0 && t < 0.99f) y = roundf(y * bits) / bits;
+          if (model != 0) y = tanhf(y * 1.1f) / 1.1f;
+          o[c] = y;
+        }
+      }
+      float in = (L[i] + R[i]) * 0.5f;
+      if (freeze) {   // hold the line's contents: no input, no decay
+        dl[0].push(dl[0].at(T)); dl[1].push(dl[1].at(T));
+      } else if (pong) {
+        dl[0].push(Flush(in + fb * o[1]));
+        dl[1].push(Flush(fb * o[0]));
+      } else {
+        dl[0].push(Flush(L[i] + fb * o[0]));
+        dl[1].push(Flush(R[i] + fb * o[1]));
+      }
+      if (hiss > 0) { o[0] += hiss * rng.white(); o[1] += hiss * rng.white(); }
+      L[i] = o[0];
+      R[i] = o[1];
+    }
+  }
+  void reset() override { dl[0].clear(); dl[1].clear(); tone.clear(); rc = 0; Tcur = -1; xf = 0; wow = flut = bbdPh = 0; hold[0] = hold[1] = 0; rng = Rng(); dc.clear(); }   // (10.74: wow, flutter, hiss from their start)
+};
+
+// ================================================================ Reverb
+// an 8-line feedback delay network with damping, shared by the hall, plate and room
+struct Fdn {
+  static const int N = 8;
+  DelayLine line[N];
+  float lp[N] = {}, d[N] = {}, g[N] = {}, lc = 1;
+  float dc[N] = {-1, -1, -1, -1, -1, -1, -1, -1}, gk = 0.001f;   // 10.72: the lengths glide to Size's (see GlideK)
+  double mph = 0;
+  void init(double sr, double maxS) { for (int i = 0; i < N; i++) line[i].init((int)(sr * maxS)); gk = (float)GlideK(sr); }
+  void set(double sr, const float* base, float scale, float rt60, float dampHz) {
+    lc = OnePoleCoef(sr, dampHz);
+    for (int i = 0; i < N; i++) {
+      d[i] = Min((float)(line[i].mask - 8), (float)(base[i] * scale * sr));
+      g[i] = powf(10.f, -3.f * d[i] / (float)sr / Max(0.05f, rt60));
+    }
+  }
+  void run(float inL, float inR, float* oL, float* oR, double sr) {
+    mph += 0.7 / sr;
+    if (mph >= 1) mph -= 1;
+    float m = (float)sin(kTwoPi * mph) * 6.f;   // slow modulation of two lines (less ringing)
+    float o[N], s = 0;
+    for (int k = 0; k < N; k++) { GlideTo(dc[k], d[k], gk); o[k] = line[k].at(dc[k] + (k == 2 ? m : k == 5 ? -m : 0)); s += o[k]; }
+    s *= 2.f / N;
+    float l = 0, r = 0;
+    for (int k = 0; k < N; k++) {
+      float v = (o[k] - s) * g[k];
+      lp[k] += lc * (v - lp[k]);
+      line[k].push(Flush(lp[k] + ((k & 1) ? inR : inL)));
+      if (k & 1) r += o[k]; else l += o[k];
+    }
+    *oL = l * 0.35f;
+    *oR = r * 0.35f;
+  }
+  void clear() { for (int i = 0; i < N; i++) { line[i].clear(); lp[i] = 0; dc[i] = -1; } mph = 0; }   // (10.74: the modulation from its start)
+};
+struct Diffuser {   // a chain of all-passes
+  DelayLine ap[6];
+  float len[6] = {};
+  int n = 0;
+  void init(double sr, int count, const float* secs) { n = count; for (int i = 0; i < n; i++) { ap[i].init((int)(sr * secs[i] * 1.6) + 8); len[i] = (float)(secs[i] * sr); } }
+  float run(float x, float gk, float scale = 1) {
+    for (int a = 0; a < n; a++) {
+      float dd = ap[a].at(Max(1.f, len[a] * scale));
+      float v = x + gk * dd;
+      ap[a].push(Flush(v));
+      x = dd - gk * v;
+    }
+    return x;
+  }
+  void clear() { for (int i = 0; i < n; i++) ap[i].clear(); }
+};
+
+static const float kHallBase[8] = {0.0353f, 0.0419f, 0.0467f, 0.0523f, 0.0581f, 0.0647f, 0.0701f, 0.0773f};
+static const float kPlateBase[8] = {0.0113f, 0.0149f, 0.0181f, 0.0211f, 0.0239f, 0.0277f, 0.0307f, 0.0347f};
+static const float kRoomBase[8] = {0.0131f, 0.0157f, 0.0179f, 0.0199f, 0.0223f, 0.0251f, 0.0281f, 0.0311f};
+
+// Hall / Plate: the envelope's contour (Shape, Spread) comes from a set of taps feeding the network
+struct FxHallPlate : FxDsp {
+  bool plate;
+  DelayLine pre[2];
+  Diffuser dif[2];
+  Fdn fdn;
+  float kk[6] = {-1, -1, -1, -1, -1, -1};
+  float tapS[8] = {}, tapG[8] = {}, tapC[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   // (10.72: tapC glides to tapS)
+  FxHallPlate(double s, bool pl) : plate(pl) {
+    sr = s;
+    outG = pl ? 1.f : 2.2f;   // 9.55: the Hall's tail as loud as designed
+    pre[0].init((int)(s * 1.3)); pre[1].init((int)(s * 1.3));
+    static const float dh[4] = {0.0047f, 0.0036f, 0.0127f, 0.0093f}, dp[6] = {0.0031f, 0.0023f, 0.0079f, 0.0061f, 0.0107f, 0.0137f};
+    dif[0].init(s, pl ? 6 : 4, pl ? dp : dh);
+    dif[1].init(s, pl ? 6 : 4, pl ? dp : dh);
+    fdn.init(s, 0.24);
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    // Hall: Time Size Diffusion Shape Spread Predelay; Plate: Time Size Diffusion Predelay Shape
+    float time = p[0] * 0.001f, size = Clamp(p[1], 0.f, 1.f), diff = Clamp(p[2], 0.f, 1.f);
+    float shape = Clamp(plate ? p[4] : p[3], 0.f, 1.f), spread = plate ? 0.25f : Clamp(p[4], 0.f, 1.f);
+    float predel = (plate ? p[3] : p[5]) * 0.001f;
+    float scale = plate ? 0.6f + 1.4f * size : 0.5f + 1.0f * size;   // Size: also a master for Time and Spread
+    if (memcmp(kk, p, sizeof kk)) {
+      memcpy(kk, p, sizeof kk);
+      // a low Shape decays quickly; 9.55: the Hall's decay is its Time at the design's defaults (Size 49 %, Shape 29 %)
+      float rt = plate ? time * (0.35f + 0.65f * shape) : time * 1.085f * (scale / 0.99f) * ((0.35f + 0.65f * shape) / 0.5385f);
+      fdn.set(sr, plate ? kPlateBase : kHallBase, scale, rt, plate ? 9000.f : 6000.f);
+      float sp = (0.01f + 0.5f * spread) * (plate ? 1.f : scale);
+      float sum = 0;
+      for (int j = 0; j < 8; j++) {   // Shape: explosive start and fast fall (low) .. slow build and sustain (high)
+        float u = j / 7.f;
+        float rise = shape < 0.05f ? 1.f : Min(1.f, (u + 0.05f) / (shape * 0.9f + 0.05f));
+        float e = rise * powf(1 - u * 0.95f, (1 - shape) * 5.f);
+        tapS[j] = (float)Min((double)pre[0].mask - 8, (predel + sp * u) * sr + 1);
+        tapG[j] = e;
+        sum += e;
+      }
+      for (int j = 0; j < 8; j++) tapG[j] /= Max(sum, 1e-3f) * 0.6f;
+    }
+    float gk = 0.3f + 0.45f * diff;
+    for (int i = 0; i < n; i++) {
+      pre[0].push(L[i]); pre[1].push(R[i]);
+      float a = 0, b = 0;
+      for (int j = 0; j < 8; j++) { GlideTo(tapC[j], tapS[j], fdn.gk); a += tapG[j] * pre[0].at(tapC[j]); b += tapG[j] * pre[1].at(tapC[j]); }
+      a = dif[0].run(a, gk);
+      b = dif[1].run(b, gk, 1.07f);
+      float l, r;
+      fdn.run(a * 0.4f, b * 0.4f, &l, &r, sr);
+      L[i] = l * outG;
+      R[i] = r * outG;
+    }
+  }
+  void reset() override { pre[0].clear(); pre[1].clear(); dif[0].clear(); dif[1].clear(); fdn.clear(); for (float& t : tapC) t = -1; }
+  float outG = 1;
+};
+
+struct FxRoomDsp : FxDsp {   // early reflections + a late tail; Spread sets the stereo width (9.52)
+  DelayLine pre[2];
+  Diffuser dif[2];
+  Fdn fdn;
+  float kk[5] = {-1, -1, -1, -1, -1};
+  double erC[12] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};   // 10.72: the reflections glide (see GlideK)
+  FxRoomDsp(double s) {
+    sr = s;
+    pre[0].init((int)(s * 0.7)); pre[1].init((int)(s * 0.7));
+    static const float dh[3] = {0.0029f, 0.0041f, 0.0067f};
+    dif[0].init(s, 3, dh); dif[1].init(s, 3, dh);
+    fdn.init(s, 0.12);
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    static const float erT[12] = {0.0031f, 0.0053f, 0.0071f, 0.0097f, 0.0119f, 0.0137f, 0.0163f, 0.0191f, 0.0223f, 0.0257f, 0.0293f, 0.0331f};
+    static const float erG[12] = {0.9f, -0.8f, 0.72f, 0.66f, -0.6f, 0.54f, 0.48f, -0.43f, 0.38f, 0.33f, -0.29f, 0.25f};
+    float size = Clamp(p[1], 0.f, 1.f), diff = Clamp(p[2], 0.f, 1.f), late = 0.6f, wid = 2.f * Clamp(p[3], 0.f, 1.f);
+    float scale = 0.3f + 2.2f * size, predel = p[4] * 0.001f;
+    if (memcmp(kk, p, sizeof kk)) { memcpy(kk, p, sizeof kk); fdn.set(sr, kRoomBase, scale, p[0] * 0.001f, 7000.f); }
+    double er[12];
+    for (int k = 0; k < 12; k++) er[k] = Min((double)pre[0].mask - 8, (predel + erT[k] * scale) * sr + 1);
+    float gk = 0.25f + 0.5f * diff;
+    for (int i = 0; i < n; i++) {
+      pre[0].push(L[i]); pre[1].push(R[i]);
+      float eL = 0, eR = 0;
+      for (int k = 0; k < 12; k++) {
+        GlideTo(erC[k], er[k], (double)fdn.gk);
+        float a = pre[0].at(erC[k]), b = pre[1].at(erC[k]);
+        if (k & 1) { eL += erG[k] * b; eR += erG[k] * a; } else { eL += erG[k] * a; eR += erG[k] * b; }
+      }
+      eL *= 0.3f; eR *= 0.3f;
+      float l, r;
+      fdn.run(dif[0].run(eL, gk) * 0.5f, dif[1].run(eR, gk, 1.09f) * 0.5f, &l, &r, sr);
+      float wl = eL + l * late, wr = eR + r * late;
+      float m = 0.5f * (wl + wr), sd = 0.5f * (wl - wr) * wid;
+      L[i] = m + sd;
+      R[i] = m - sd;
+    }
+  }
+  void reset() override { pre[0].clear(); pre[1].clear(); dif[0].clear(); dif[1].clear(); fdn.clear(); for (double& t : erC) t = -1; }
+};
+
+struct FxInverse : FxDsp {   // a rising envelope that stops Time after the predelay
+  static const int kTaps = 28;
+  DelayLine line[2];
+  Diffuser dif[2];
+  double tsC[kTaps];   // 10.72: the taps glide to Time / Predelay's (see GlideK)
+  FxInverse(double s) {
+    for (double& t : tsC) t = -1;
+    sr = s;
+    line[0].init((int)(s * 2.6)); line[1].init((int)(s * 2.6));
+    static const float dh[4] = {0.0013f, 0.0019f, 0.0029f, 0.0037f};   // short: the end of the effect stays sharp
+    dif[0].init(s, 4, dh); dif[1].init(s, 4, dh);
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float time = Clamp(p[0], 50.f, 2000.f) * 0.001f, predel = Clamp(p[1], 0.f, 500.f) * 0.001f, diff = Clamp(p[2], 0.f, 1.f);
+    double ts[kTaps];
+    float tg[kTaps], sum = 0;
+    for (int k = 0; k < kTaps; k++) {
+      float u = (k + 0.37f * (k % 3)) / kTaps;
+      ts[k] = Min((double)line[0].mask - 8, (predel + time * u) * sr + 1);
+      tg[k] = (0.15f + u) * ((k & 1) ? -1.f : 1.f);
+      sum += fabsf(tg[k]);
+    }
+    for (int k = 0; k < kTaps; k++) tg[k] *= 2.2f / sum;
+    float gk = 0.3f + 0.45f * diff;
+    const double glk = GlideK(sr);
+    for (int i = 0; i < n; i++) {
+      line[0].push(dif[0].run(L[i], gk));
+      line[1].push(dif[1].run(R[i], gk, 1.13f));
+      float l = 0, r = 0;
+      for (int k = 0; k < kTaps; k++) {
+        GlideTo(tsC[k], ts[k], glk);
+        const double t = tsC[k];
+        if (k & 1) { l += tg[k] * line[1].at(t); r += tg[k] * line[0].at(t * 1.01); }
+        else { l += tg[k] * line[0].at(t); r += tg[k] * line[1].at(t * 0.99); }
+      }
+      L[i] = l;
+      R[i] = r;
+    }
+  }
+  void reset() override { line[0].clear(); line[1].clear(); dif[0].clear(); dif[1].clear(); for (double& t : tsC) t = -1; }
+};
+
+struct FxTinCan : FxDsp {   // a cheap, grainy little room: half rate, 12 bits, 4 lines
+  static const int N = 4;
+  DelayLine line[N];
+  float lp[N] = {}, d[N] = {}, g[N] = {}, lc = 1;
+  float kk[5] = {-1, -1, -1, -1, -1};
+  bool odd = false;
+  float holdL = 0, holdR = 0, inL = 0, inR = 0;
+  FxTinCan(double s) { sr = s; for (int i = 0; i < N; i++) line[i].init((int)(s * 0.25)); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (memcmp(kk, p, sizeof kk)) {
+      memcpy(kk, p, sizeof kk);
+      static const float base[N] = {0.0101f, 0.0137f, 0.0173f, 0.0211f};
+      float size = Clamp(p[0], 0.f, 1.f), pinch = Clamp(p[3], 0.f, 1.f), squeeze = Clamp(p[4], 0.f, 1.f);
+      float rt = 0.1f * powf(60.f, Clamp(p[1], 0.f, 1.f));
+      lc = OnePoleCoef(sr * 0.5, 12000.0 * pow(0.05, (double)Clamp(p[2], 0.f, 1.f)));
+      for (int i = 0; i < N; i++) {
+        float ratio = base[i] / base[0];
+        ratio = 1 + (ratio - 1) * (1 - 0.9f * pinch);   // Pinch: the lengths close up (metallic)
+        ratio = powf(ratio, 1 + 2.5f * squeeze);          // Squeeze: they spread apart
+        d[i] = Min((float)(line[i].mask - 8), base[0] * ratio * (0.5f + 4.f * size) * (float)sr * 0.5f);
+        g[i] = powf(10.f, -3.f * d[i] / (float)(sr * 0.5) / rt);
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      inL += L[i]; inR += R[i];
+      odd = !odd;
+      if (odd) {   // runs at half the rate
+        float x = (inL + inR) * 0.25f;
+        inL = inR = 0;
+        float o[N], s = 0;
+        for (int k = 0; k < N; k++) { o[k] = line[k].at(d[k]); s += o[k]; }
+        s *= 2.f / N;
+        float l = 0, r = 0;
+        for (int k = 0; k < N; k++) {
+          float v = (o[k] - s) * g[k];
+          lp[k] += lc * (v - lp[k]);
+          line[k].push(Flush(lp[k] + ((k & 1) ? -x : x) * 0.5f));
+          if (k & 1) r += o[k]; else l += o[k];
+        }
+        holdL = roundf(Clamp(l * 0.6f, -1.f, 1.f) * 2048.f) / 2048.f;
+        holdR = roundf(Clamp(r * 0.6f, -1.f, 1.f) * 2048.f) / 2048.f;
+      }
+      L[i] = holdL;
+      R[i] = holdR;
+    }
+  }
+  void reset() override { for (int i = 0; i < N; i++) { line[i].clear(); lp[i] = 0; } holdL = holdR = inL = inR = 0; }
+};
+
+FxDsp* FxCreateDev(int type, double sr) {
+  switch (type) {
+    case FX_SHAPEDIST: return new FxShapeDist(sr);
+    case FX_DRIVER: return new FxDriver(sr);
+    case FX_MAUL: return new FxMaul(sr);
+    case FX_RINGMOD: return new FxRingModDsp(sr);
+    case FX_DIRTYDAC: return new FxDirtyDac(sr);
+    case FX_ANALOGRM: return new FxAnalogRingMod(sr);
+    case FX_WIDTH: return new FxWidthDsp(sr);
+    case FX_BUSCOMP: return new FxBusComp(sr);
+    case FX_VCACOMP: return new FxVcaComp(sr);
+    case FX_ENVSHAPER: return new FxEnvShaper(sr);
+    case FX_DRUMDYN: return new FxDrumDyn(sr);
+    case FX_DJEQ: return new FxDjEq(sr);
+    case FX_HILO: return new FxHiLo(sr);
+    case FX_VARIEQ: return new FxVariEq(sr);
+    case FX_ENHANCER: return new FxEnhancer(sr);
+    case FX_MODFILTER: return new FxModFilter(sr);
+    case FX_COMB: return new FxComb(sr);
+    case FX_F303: case FX_FHOOVER: case FX_FGRANDAD: case FX_FFATTY: case FX_FGENIUS: case FX_FJAPAN: return new FxVintage(sr, type);
+    case FX_FMORPH: return new FxMorphFilter(sr);
+    case FX_FREQSHIFT: return new FxFreqShift(sr);
+    case FX_AMBER: return new FxAmber(sr);
+    case FX_PHASEMOD: return new FxPhaseMod(sr);
+    case FX_FREEZER: return new FxFreezer(sr);
+    case FX_BLOOM: return new FxBloom(sr);
+    case FX_HALL: return new FxHallPlate(sr, false);
+    case FX_PLATE: return new FxHallPlate(sr, true);
+    case FX_ROOM: return new FxRoomDsp(sr);
+    case FX_INVERSE: return new FxInverse(sr);
+    case FX_TINCAN: return new FxTinCan(sr);
+    default: return nullptr;
+  }
+}

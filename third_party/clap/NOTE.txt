@@ -1,0 +1,2 @@
+CLAP 1.2.2 headers (https://github.com/free-audio/clap, MIT - see LICENSE).
+Changed for Heist: only example host names in a few comments were made generic. No code was changed.

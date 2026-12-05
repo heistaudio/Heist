@@ -1,0 +1,132 @@
+Heist - changelog
+=================
+
+10.76  (4 December 2026)
+
+- Slicer: a sliced loop plays back exactly as the loop. Each slice's sound now starts and ends where its hit plays in
+  the pattern (it could be up to half a Shift step off - tiny gaps and overlaps that ticked in held notes and smeared
+  melodic loops). The same when Audio and Pattern are extracted one after the other.
+- Slicer: two slice points very close together no longer leave a pad with almost no sound on it.
+- Slicer, Classify: a slice counted as "the same sound" as an earlier one now has to sound the same all through. A hit
+  inside it that got no slice point of its own (a kick right after a hat) was lost - the earlier slice played instead.
+- Slicer, Classify: of the slices that are one sound on one pad, the loudest one that sounds like all the others (and
+  doesn't cut their sound short) is put on the pad - the slicer shows it. A later hit louder than the first of its
+  sound played only as loud as that first one (up to 5 dB too quiet).
+- Slicer, Classify: two hits of one pad on the same step keep the louder one.
+- Global Mixer: picking a channel under Show FX that isn't selected selects it alone. The channel shown before
+  stayed selected too, so muting an Aux also muted the engine picked earlier (and its level, pan, solo, output and
+  send edits went to both).
+- Windows: the one-shot export's folder picker opens on Documents\Heist\Audio (it opened on the Desktop).
+
+10.75  (4 December 2026)
+
+- One-shots export:
+  - Each one-shot holds its whole sound: slow delay echoes, long reverb tails, pitched-down or time-stretched Gate and
+    Loop pads (its end is found after 4.5 s with nothing more of it; 2 minutes at most).
+  - A device that hisses on its own (Bloom's Tape mode) is told apart from the pad's own sound: the file is as long as
+    the pad's sound, and a quiet pad under the hiss still exports.
+  - AutoCrop trims where the sound is below -96 dB in the file, also when it is normalized.
+  - A progress bar shows while the one-shots render; Esc stops the export (the files made so far are kept). While they
+    render, the host's playback doesn't come through between one pad and the next.
+  - Two engines whose names come out the same in a file name never write over each other's files.
+  - Pads linked to the exported pad play along fully: through the aux they are routed to, with their effects off when
+    effects are off, and without the last step's Pad FX graph values.
+  - A Loop pad plays one pass of what the hit plays on it (Time-stretch following the tempo included) - not as long as
+    a layer this hit doesn't play (velocity, round robin, random), a linked pad or a muted layer, and without the start
+    of the next pass - its pass ends where its loop really wraps, also when its pitch is modulated (velocity, macros,
+    TransMod, envelopes, LFOs); a loop that ends where the sound ends fades out instead of stopping dead.
+  - With AutoCrop on, the Tail isn't rendered (it is cut anyway): faster.
+- Every export starts TransMod's modulators fresh (free LFOs, the Mini Sequencer from their start; an AD Envelope or
+  Bouncing Ball waits for its reset, as from a stop) and they play on as before afterwards - the same export gives the
+  same file.
+- Pattern export: a first step shifted earlier with repeats keeps all its repeats, evenly spaced.
+- Pattern and song exports show a progress bar too, and Esc stops them (no file is written).
+- Driver and Maul: no thump after an export, Panic or a reset, or when switching to or from the Poly 2 / Poly 4 models;
+  the RM White / Pink models play the same after a reset.
+- Gain, Distortion, DJ EQ and Frequency Shifter start an export from their settings, not from where they were gliding.
+- Time-stretch: the end of the sample fades out instead of ending with a click, and a stretched loop that reaches the
+  sample's start or end no longer drops out on every pass (live and exported).
+- An export starts like a stop: a pad held from the host with Pad Repeat on no longer repeats into the files (or keeps
+  repeating afterwards), later hits queued from a host note don't play into a one-shot, and a Gated pattern or Erase
+  (G#6) held from the host doesn't stay on after it. A scene waiting for its beat or bar starts after the export,
+  not inside it.
+- Host parameter moves made during an export are applied as soon as it ends.
+- Running out of memory: an export reports it (or leaves that file out) instead of writing a damaged file; slicing and
+  sound typing fall back (one slice, the sound typed later); anywhere else Heist stops at once rather than saving
+  damaged data.
+
+10.74  (4 December 2026)
+
+- Export as audio: a fourth Source, One-shots (pads) - a file per pad. A grid shows an engine's 64 pads, every pad with a
+  sound ticked; click to untick, All / None, Engine 1-8. Each hit: Velocity, through the pad's effects, with its sends,
+  Tail and AutoCrop. Each hit plays until it has died out (its reverb too), then Tail. The files go into a
+  "<kit> - one-shots" folder, named "<engine> - <pad number> <pad name>.wav".
+  A pad's menu has Export this pad... (the same window, only that pad ticked).
+- Export fixes:
+  - A pattern export could catch the next bar's first hit on its very last sample at many tempos (it then rang through
+    the tail; with Loop, an extra hit). Fixed.
+  - A first step moved earlier with Shift now plays at the start of the file (it was at the end).
+  - The same export twice now gives the same file: Chorus, Flanger, Phaser, Amber, Bloom and the Hall, Plate and Room
+    reverbs start their movement from the beginning at each export.
+  - The Probability dice and the host's parameter moves no longer change the export or the playback after it.
+  - Long exports with many outputs: a clear message when they are too big (it said the song was empty).
+  - AutoCrop now trims after normalizing, so a quiet export that is raised doesn't end on a cut.
+  - All assigned outputs: the Master file is always named " - Master"; an output nothing plays through makes no file.
+  - A pattern dragged out as MIDI from a named engine got a broken file name.
+
+10.73  (4 December 2026)
+
+- REX loops: .rx2 files, and the older .rex and .rcy, now work like any sound - in the browser (listed, previewed),
+  dropped on a pad, and in the slicer. With Slice on, a REX loop opens already sliced: its own slice points, loop
+  start / end, BPM and bars, so A Load puts each slice on a pad (up to 64) with the pattern that plays the loop.
+- Slicer: a slice in the last half step of a loop was left out of the pattern; it now plays on the last step.
+
+10.72  (4 December 2026)
+
+- Effects, after a run-through of all 47 (every knob, every preset):
+  - Delay and Bloom: turning Time while the echoes play no longer clicks (the new time fades in over 20 ms).
+  - Hall, Plate and Room Reverb, Inverse Reverb and Reverb: turning Size, Time or Predelay no longer clicks.
+  - Distortion's Low Cut / Hi Cut and the DJ EQ's knobs move more smoothly.
+  - Limiter: below 100 % Hardness the fastest peaks could get up to 15 dB over the ceiling; it now holds the ceiling
+    at every Hardness.
+  - Driver and Maul: the Poly 2 and Poly 4 shapes left a constant offset (DC) on the output, even in silence.
+  - Gain: a new Gain starts at its own setting (it began at 0 dB for a moment).
+
+10.71  (4 December 2026)
+
+- Preview through the pad: a new tick in the browser's gear menu. With A Load on, each sound you click or arrow onto
+  plays from the pad it lands on, so you hear it with that pad's effects, tuning and envelope. Off by default; with
+  A Load off, or on a locked pad, the preview plays the file as it is.
+- Tools > Reset Heist: its question now opens under Tools, where the menu was, instead of at the mouse.
+
+10.70  (3 December 2026)
+
+- Swing in dragged MIDI: a pattern dragged into your DAW now keeps the swing you hear (the template and the Swing knob).
+  With Swing at 0 the notes are on the grid, as before. A swung pattern dropped back into Heist comes back on its own
+  steps.
+
+10.69  (3 December 2026)
+
+- Fixed: on Windows (VST3), a space typed into Heist's name and search boxes was lost (the DAW took it as Play).
+
+10.68  (3 December 2026)
+
+- Swing: your own swing templates can now be renamed and deleted. Right-click the Swing knob (or click the small
+  arrow next to it) and choose Rename template or Delete template. The four built-in templates stay. A pattern that
+  already uses a deleted template keeps its timing.
+
+10.67  (3 December 2026)  - first public release
+
+- 8 drum engines, 64 pads each (4 banks of 16), 8 layers per pad.
+- Step sequencer with per-step graphs, song and scene modes. Drag a pattern into your DAW as MIDI.
+- Generate: new drum patterns by genre, different every time - 18 genres from Afro House to Techno.
+  Original, Varied and Mixed modes, a dice on each row for a new pattern of just that track, pattern and
+  sound locks per track, and the pattern keeps its own step length.
+- Slicer: slices a loop by its hits or by BPM and bars, with adjustable sensitivity.
+  Classify sorts drum slices by type - kicks on pads 1-4, snares 5-8, hihats 9-12, percussion 13-16.
+  A sound that repeats plays from one pad at its own velocity, and melody loops go to pads 1, 2, 3... in the
+  order they play.
+- Mixers, effects, modulation (TransMod) and macros.
+- Built-in sampler, and a sample library that sorts your packs by sound type.
+- Several skins.
+- VST3 and CLAP, Windows 10 / 11 and Linux, 64-bit.

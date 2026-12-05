@@ -1,0 +1,2 @@
+VST3 C API header from the VST3 SDK 3.8.1 (https://github.com/steinbergmedia/vst3_c_api) - see LICENSE.txt.
+Unchanged. Its identifiers and copyright notice name the format's maker, as the format requires.
