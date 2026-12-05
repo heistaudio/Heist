@@ -1,42 +1,79 @@
 # Heist
 
-A free drum sampler and pattern sequencer, as a VST3 and CLAP instrument for Windows and Linux (64-bit).
+Heist is a drum sampler and step sequencer. You load sounds onto pads, program a beat,
+and shape it with mixers, effects and modulation. It runs inside your DAW as a VST3 or
+CLAP instrument on Windows and Linux. It's free.
 
-- 8 drum engines, 64 pads each, 8 layers per pad
-- Step sequencer with per-step graphs, song and scene modes
-- Mixers, effects and modulation (TransMod)
-- Generate: new drum patterns by genre at the press of a button
-- Slicer that sorts a loop's slices onto the pads by drum type
-- Built-in sampler, and a sample library that sorts your packs by sound type
+I built it for my own beats and kept adding to it until it did everything I needed, so
+now I share it.
+
+## What it does
+
+**Eight engines in one plug-in.** Each one is a full kit with 64 pads and its own patterns,
+mixer and effects. Think of them as eight drum machines you can run at once, each on its
+own DAW track if you want.
+
+**Chop a loop and play it.** Drop a break or a melody loop on the slicer and it finds the
+hits. With Classify on, it works out what each hit is and puts the kicks, snares, hats and
+percussion on their own pads, with the pattern already programmed. REX files work too.
+
+**Make a beat without starting from a blank grid.** Generate writes a pattern in a genre
+you pick. The dice rolls a new one, or just one track of it. Keep what you like, roll the
+rest again.
+
+**Patterns, scenes and a song.** 24 patterns per engine. Patterns go into scenes you can
+trigger live, and scenes go into a song. Swing templates move the timing, and you can pull
+the groove out of a loop you like and use it on your own patterns.
+
+**Mix and process.** A mixer per pad, per layer and per engine, with sends, 47 effects and
+TransMod for modulation. Route any pad to its own output in your DAW.
+
+**Export what you make.** Song, pattern, stems or one-shots of every pad, straight to WAV.
+
+**Your samples, sorted.** Point Heist at your packs and it listens to each sound and sorts
+them by type, so you can browse kicks or snares across every pack at once.
 
 ## Download
 
-Ready-to-use builds: **[payhip.com/heistaudio](https://payhip.com/heistaudio)** - free, VST3 and CLAP, Windows and Linux.
+Grab the ready-to-use build from **[payhip.com/heistaudio](https://payhip.com/heistaudio)**.
+Free, 64-bit, Windows and Linux.
 
 ## Install
 
-- **Windows** (Windows 10 / 11): copy `Windows\Heist.vst3` into `C:\Program Files\Common Files\VST3\`
-  and `Windows\Heist.clap` into `C:\Program Files\Common Files\CLAP\`, then rescan in your DAW.
-- **Linux:** copy `Linux/Heist.vst3` into `~/.vst3/` and `Linux/Heist.clap` into `~/.clap/`, then rescan.
+Unzip, then copy the files for your system. If your DAW is open, restart it or rescan
+your plug-ins.
 
-Presets, kits and engines are saved in `Documents/Heist`.
+**Windows**
 
-## Build
+| File | Goes in |
+|---|---|
+| `Windows\Heist.vst3` | `C:\Program Files\Common Files\VST3\` |
+| `Windows\Heist.clap` | `C:\Program Files\Common Files\CLAP\` |
+
+**Linux**
+
+| File | Goes in |
+|---|---|
+| `Linux/Heist.vst3` | `~/.vst3/` |
+| `Linux/Heist.clap` | `~/.clap/` |
+
+For everyone on the machine instead of just you, use `/usr/lib/vst3/` and `/usr/lib/clap/`.
+
+Your presets, kits and engines are saved in `Documents/Heist`.
+
+## Build it yourself
 
 ```
-bash build_linux.sh   # Linux (clang, X11)
-bash build_win.sh     # Windows (cross-compile)
+bash build_linux.sh    # Linux: clang and X11
+bash build_win.sh      # Windows: cross-compiled
 ```
-
-## Docs
-
-- [CHANGELOG.txt](CHANGELOG.txt): what changed in each version
-- [FONT_LICENSE.txt](FONT_LICENSE.txt): the fonts' licence (LGPL 2.1+)
 
 ## Licence
 
-Heist is free software under the GNU General Public License v3 (see [LICENSE](LICENSE)).
-You may use, study, change and share it; anything you release built on it must stay free under the same licence.
+Heist is free software under the GNU General Public License v3 — see [LICENSE](LICENSE).
+Use it, change it, share it. Anything you release built on it has to stay free the same way.
 
-Third-party code in `third_party/`: the CLAP headers (MIT) and Steinberg's VST3 C API header (BSD),
-each with its own licence file. The fonts are LGPL 2.1+ (see [FONT_LICENSE.txt](FONT_LICENSE.txt)).
+The code in `third_party/` isn't mine: the CLAP headers (MIT) and Steinberg's VST3 C API
+header (BSD). The fonts are LGPL 2.1+ — see [FONT_LICENSE.txt](FONT_LICENSE.txt).
+
+[CHANGELOG.txt](CHANGELOG.txt) has what changed in each version.
