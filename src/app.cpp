@@ -14930,7 +14930,6 @@ bool App::numBox(u32 id, Rect r, double* v, double step, double mn, double mx, c
 }
 
 // 10.82 (as designed): the slicer's grid lines sit back - each step's faint, every 4th a little stronger
-static u32 SoftGrid(u32 line, u32 back, bool major) { return MixColor(line, back, major ? 0.35f : 0.62f); }
 void App::drawSlicer() {
   Engine& e = p->E();
   Sample* s = sl.s;
@@ -15515,8 +15514,7 @@ void App::drawSlicer() {
   // ---- pattern viewer (read-only): the current pattern, pad 1 at the bottom
   const int slDy = Min(0, gExtH);   // 10.41: a window shorter than the default - the pattern viewer shorter, Cancel / Done higher
   Rect pv(SL_X, SL_PAT_Y, SL_W, Max(40, SL_PAT_B + slDy - SL_PAT_Y));
-  const u32 gBack = Col.decor == DECOR_BRICKS ? Col.gLight : Col.gridBackdrop;
-  cv.fill(pv, gBack);   // (10.47, Bricks: the navy plate, as the pattern grid)
+  cv.fill(pv, Col.decor == DECOR_BRICKS ? Col.gLight : Col.gridBackdrop);   // (10.47, Bricks: the navy plate, as the pattern grid)
   const Pattern& P = p->S().pats[Clamp(p->S().current, 0, Sequencer::kPatterns - 1)];
   int cols = Clamp(P.length, 1, Pattern::kMaxSteps);
   // 9.72 (as designed): one row per slice (up to 16), as many as the pattern uses past that in steps of 16; beat
@@ -15533,9 +15531,9 @@ void App::drawSlicer() {
   cv.fill(Rect(pv.x, pv.y, Max(1, (int)cw), pv.h), WithA(Col.accent, 0x70));
   for (int c = 0; c <= cols; c++) {
     int x = pv.x + (int)(c * cw);
-    cv.vline(x, pv.y, pv.b(), SoftGrid(Col.decor ? (c % 4 == 0 ? Col.gMajor : Col.cellEdge) : c % 4 == 0 ? Col.lineHi : Col.line, gBack, c % 4 == 0));
+    cv.vline(x, pv.y, pv.b(), Col.decor ? (c % 4 == 0 ? Col.gMajor : Col.cellEdge) : c % 4 == 0 ? Col.lineHi : Col.line);
   }
-  for (int r = 0; r <= rows; r++) cv.hline(pv.x, pv.r(), pv.y + (int)(r * rh), SoftGrid(Col.decor ? ((rows - r) % 4 == 0 ? Col.gMajor : Col.cellEdge) : (rows - r) % 4 == 0 ? Col.lineHi : Col.line, gBack, (rows - r) % 4 == 0));
+  for (int r = 0; r <= rows; r++) cv.hline(pv.x, pv.r(), pv.y + (int)(r * rh), Col.decor ? ((rows - r) % 4 == 0 ? Col.gMajor : Col.cellEdge) : (rows - r) % 4 == 0 ? Col.lineHi : Col.line);
   for (int r = 0; r < rows; r++) {
     int pad = r;
     int y = pv.y + (int)((rows - 1 - r) * rh);
