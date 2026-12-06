@@ -45,6 +45,28 @@ For everyone on the machine instead of just you, use `/usr/lib/vst3/` and `/usr/
 
 Your presets, kits and engines are saved in `Documents/Heist`.
 
+## First run — point Heist at your samples
+
+The dice and Generate pick sounds from your Library, which starts empty. Point Heist at your
+sample folders once:
+
+1. Open the **Browser** tab on the left and find a folder of samples.
+2. Right-click the folder and choose **Add this folder to the Library**.
+3. Heist scans it and sorts what it finds by type — kick, snare, hat and so on. The count
+   climbs as it goes; a big pack takes a minute.
+
+Add as many folders as you like. Click **Library** in the tree on the left to browse
+everything it found, or filter it by type.
+
+Once the Library has sounds:
+
+- **Dice** — rolls fresh sounds onto the pads. Browsing inside one pack first keeps the roll
+  inside that pack.
+- **Generate** — builds a beat in the genre you pick. Its **Sounds** option draws from the
+  Library; **Patterns** and **Swing** work without it.
+
+A pad with a closed lock keeps its sound when you roll.
+
 ## Build it yourself
 
 ```
