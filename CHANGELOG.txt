@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+10.84  (6 December 2026)
+
+- Slicer: Auto takes the tempo from the file's name when it has one (for example "121BPM"), and works out the bars
+  from it. A long loop was read as 1 bar at 120 BPM, which crammed all its slices into 16 steps - stacked notes that
+  played far too fast.
+
 10.83  (6 December 2026)
 
 - Slicer: the grid under the waveform is back to how it looked in 10.81.

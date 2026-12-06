@@ -14,6 +14,30 @@ int LoopBeats(const Sample* s, double tempo) {
   return best;
 }
 
+// 10.84: a tempo in the file's name ("Surfin 121BPM Fm", "loop_95 bpm", "BPM140"), 40 .. 250; 0 when there is none
+double BpmFromName(const char* path) {
+  const char* n = path;
+  for (const char* q = path; *q; q++) if (*q == '/' || *q == '\\') n = q + 1;
+  for (const char* q = n; q[0] && q[1] && q[2]; q++) {
+    if ((q[0] | 32) != 'b' || (q[1] | 32) != 'p' || (q[2] | 32) != 'm') continue;
+    const char* e = q;   // digits just before (one space, _ or - between allowed)
+    if (e > n && (e[-1] == ' ' || e[-1] == '_' || e[-1] == '-')) e--;
+    const char* b = e;
+    while (b > n && b[-1] >= '0' && b[-1] <= '9') b--;
+    int v = 0;
+    if (b < e && e - b <= 3 && !(b > n && (b[-1] == '.' || (b[-1] | 32) >= 'a' && (b[-1] | 32) <= 'z'))) { for (const char* d = b; d < e; d++) v = v * 10 + (*d - '0'); }
+    else {   // or just after
+      const char* d = q + 3;
+      if (*d == ' ' || *d == '_' || *d == '-') d++;
+      int k = 0;
+      while (d[k] >= '0' && d[k] <= '9' && k < 4) { v = v * 10 + (d[k] - '0'); k++; }
+      if (k == 0 || k > 3) v = 0;
+    }
+    if (v >= 40 && v <= 250) return v;
+  }
+  return 0;
+}
+
 // 10.38: the slicer's BPM / Bars from the region's length, as designed works them out (measured on test lengths):
 // 1, 2, 4 or 8 bars, the first whose tempo rounds to 90 .. 180 BPM, the tempo rounded to a whole BPM. Failing that, a
 // region whose length in seconds rounds to 90 .. 180 gets that as its BPM (and the bars it then spans); else 120, 1 bar.
