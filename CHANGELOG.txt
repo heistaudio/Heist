@@ -1,6 +1,10 @@
 Heist - changelog
 =================
 
+10.85  (6 December 2026)
+
+- Slicer: the Sensitivity slider's track shows in the dark skins too (in Midnight only the knob showed).
+
 10.84  (6 December 2026)
 
 - Slicer: Auto takes the tempo from the file's name when it has one (for example "121BPM"), and works out the bars

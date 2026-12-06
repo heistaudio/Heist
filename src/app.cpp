@@ -15034,9 +15034,12 @@ void App::drawSlicer() {
     if (h && in.wheel != 0) sl.sens = Clamp(sl.sens + in.wheel * 0.01f, 0.f, 1.f);
     if (sl.sens != old) detectNow = true;
     const int kx = tr.x + (int)lroundf(tr.w * sl.sens);   // 10.82 (as designed): one colour either side, a gap round the handle
-    if (kx - 9 > tr.x) cv.fill(Rect(tr.x, tr.y, kx - 9 - tr.x, tr.h), 0xFF3E4246);
-    if (kx + 9 < tr.r()) cv.fill(Rect(kx + 9, tr.y, tr.r() - kx - 9, tr.h), 0xFF3E4246);
-    cv.circle((float)kx, tr.y + tr.h * 0.5f, 7.5f, h || ui.active == idSens ? 0xFF4A5054 : 0xFF222527);
+    u32 sTrack = 0xFF3E4246, sKnob = 0xFF222527;
+    SliderInk(PanelAt(cv, tr.x, tr.y - 3), &sTrack, &sKnob);   // 10.85: the track shows on a dark panel too (Midnight)
+    if (h || ui.active == idSens) sKnob = MixColor(sKnob, sTrack, 0.3f);   // (under the mouse: a shade toward the track)
+    if (kx - 9 > tr.x) cv.fill(Rect(tr.x, tr.y, kx - 9 - tr.x, tr.h), sTrack);
+    if (kx + 9 < tr.r()) cv.fill(Rect(kx + 9, tr.y, tr.r() - kx - 9, tr.h), sTrack);
+    cv.circle((float)kx, tr.y + tr.h * 0.5f, 7.5f, sKnob);
     if (h || ui.active == idSens) {
       hint = Str::fmt("Sensitivity: %03d%%", (int)lroundf(sl.sens * 100)).c();   // ("075%", as designed)
       hint.at = Rect((int)(tr.x + tr.w * sl.sens) - 6, 78, 12, 12);
