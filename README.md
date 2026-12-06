@@ -5,7 +5,7 @@ and shape it with mixers, effects and modulation. It runs inside your DAW as a V
 CLAP instrument on Windows and Linux.
 
 I built it for my own beats and kept adding to it until it did everything I needed, so
-now I share it. It's listed at $0+ on payhip (free), with the full source code listed here.
+now I share it. Download it from Buy Me a Coffee, with the full source code here.
 
 ## What it does
 
@@ -19,8 +19,8 @@ now I share it. It's listed at $0+ on payhip (free), with the full source code l
 
 ## Download
 
-Grab the ready-to-use build from **[payhip.com/heistaudio](https://payhip.com/heistaudio)**.
-Free, 64-bit, Windows and Linux.
+Grab the ready-to-use build from **[buymeacoffee.com/heistaudio](https://buymeacoffee.com/heistaudio)**.
+64-bit, Windows and Linux.
 
 ## Install
 
