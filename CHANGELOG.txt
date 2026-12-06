@@ -1,6 +1,11 @@
 Heist - changelog
 =================
 
+10.88  (6 December 2026)
+
+- Export: the "clipping detected" question is now the system's own Yes / No box (Yes normalizes, No keeps it as it is),
+  instead of a small menu inside the plugin.
+
 10.87  (6 December 2026)
 
 - Export: the "clipping detected" question now opens in the middle of the window. It used to open where the mouse last

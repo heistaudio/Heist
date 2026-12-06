@@ -9270,7 +9270,9 @@ bool App::exportAudio(int source, int pattern, const char* basePath, bool forDra
     static char t[64];
     snprintf(t, sizeof t, "!Clipping detected (peak %+.1f dB)", 20 * log10f(pk));
     static const char* items[4] = {t, "-", "Normalize (peaks to 0 dB)", "Keep it as it is"};
-    ui.openMenu(kIdClipAsk, W / 2 - 110, H / 2 - 40, items, 4);   // 10.87: in the middle (the mouse was on the save dialog, so the question could open off to the side and be missed)
+    if (askYesNo)   // 10.88: the system's own Yes / No box (the menu opened off to the side after the save dialog)
+      return exportFinish(askYesNo(platform, "Clipping detected", Str::fmt("Clipping detected (peak %+.1f dB).\n\nNormalize (peaks to 0 dB)?\n\nYes: normalize.  No: keep it as it is.", 20 * log10f(pk)).c()));
+    ui.openMenu(kIdClipAsk, W / 2 - 110, H / 2 - 40, items, 4);   // (no system box: the menu, in the middle)
     return true;
   }
   return exportFinish(false);
@@ -9473,7 +9475,9 @@ int App::exportShots(const char* dir) {
     static char t[80];
     snprintf(t, sizeof t, "!Clipping detected in %d file%s (peak %+.1f dB)", exShotClip.n, exShotClip.n == 1 ? "" : "s", 20 * log10f(worst));
     static const char* items[4] = {t, "-", "Normalize them (peaks to 0 dB)", "Keep them as they are"};
-    ui.openMenu(kIdShotClip, W / 2 - 110, H / 2 - 40, items, 4);   // 10.87: in the middle, as the export question
+    if (askYesNo)   // 10.88: the system's own Yes / No box, as the export question
+      exportShotsFinish(askYesNo(platform, "Clipping detected", Str::fmt("Clipping detected in %d file%s (peak %+.1f dB).\n\nNormalize them (peaks to 0 dB)?\n\nYes: normalize.  No: keep them as they are.", exShotClip.n, exShotClip.n == 1 ? "" : "s", 20 * log10f(worst)).c()));
+    else ui.openMenu(kIdShotClip, W / 2 - 110, H / 2 - 40, items, 4);
   }
   firstFrame = true;
   return written;
