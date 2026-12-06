@@ -4771,6 +4771,7 @@ void App::filesMenu(int entry, int x, int y) {
   int n = 0;
   auto add = [&](const char* t, int act) { if (n < 64) { gFilesAct[n] = act; items[n++] = t; } };
   menuEntry = entry;
+  menuEntryX = x; menuEntryY = y;
   bool lib = IsLibPath(folder.c());
   bool real = !folder.empty() && !IsVirt(folder.c()) && !lib;
   bool results = !strcmp(folder.c(), "\x02search") || !strncmp(folder.c(), "\x02ss:", 4);   // 10.14: search results
@@ -4860,7 +4861,7 @@ void App::filesMenuResult() {
       }
       break;
     case 102: if (entry >= 0 && entry < entries.n) { LB.setUserType(entries[entry].path.c(), -1); p->setStatus("Type: from its name / its sound again"); } break;
-    case 110: if (entry >= 0 && entry < entries.n) folderMenu(entries[entry].path.c(), in.mx, in.my); break;
+    case 110: if (entry >= 0 && entry < entries.n) folderMenu(entries[entry].path.c(), menuEntryX, menuEntryY); break;   // 10.81: by the folder, not at the menu's last row
     case 120:   // 9.39: Copy path
       if (entry >= 0 && entry < entries.n && clipSet) {
         clipSet(platform, entries[entry].path.c());
@@ -4975,6 +4976,7 @@ void App::sideMenu(int kind, int idx, const char* path, int x, int y) {
   auto add = [&](const char* t, int act) { if (n < 32) { gSideAct[n] = act; items[n++] = t; } };
   menuSideKind = kind;
   menuSideIdx = idx;
+  menuSideX = x; menuSideY = y;
   menuSidePath = path;
   bool rv = revealFile != nullptr;
   // 9.72 (as designed): Reveal "<the item>" in Explorer
@@ -5037,7 +5039,7 @@ void App::sideMenuResult() {
   if (act == 1) {
     if (kind == 5 && k >= 0 && k < settings.savedSearches.n) { SearchDef d; if (DecodeSearch(settings.savedSearches[k].c(), d)) path = d.from.c(), revealFile(platform, path); }
     else if (revealFile) revealFile(platform, path);
-  } else if (act == 9) folderMenu(path, in.mx, in.my);
+  } else if (act == 9) folderMenu(path, menuSideX, menuSideY);   // 10.81: by the item right-clicked, not at the menu's last row
   else if (act == 2) {   // Set name...
     if (kind == 3) { renameTarget = 3500; renameBuf = favName(path); pendingAddPaths.clear(); pendingAddPaths.push(menuSidePath); }
     else if (kind == 5 && k < settings.savedSearches.n) { SearchDef d; DecodeSearch(settings.savedSearches[k].c(), d); renameTarget = 3300 + k; renameBuf = d.name; }

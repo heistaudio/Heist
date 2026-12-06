@@ -49,7 +49,7 @@ struct Settings {
   Vec<Str> favSounds;     // 9.21: sounds marked as favourites (right-click a sound)
   Str lastFolder;
   bool autoPreview = true;
-  int theme = 1;         // THEME_* (9.38: HEIST Dark by default)
+  int theme = 5;         // THEME_* (9.38: HEIST Dark by default; 10.81: Midnight - THEME_BLUE_MATRIX - for a first run)
   int uiScale = 0;        // (before 9.18: the zoom; not used any more)
   int winW = 1400, winH = 851;   // 9.18: the window size (the grip at the bottom right)
   int treeW = 115;       // the browser's tree column (0 .. 172)

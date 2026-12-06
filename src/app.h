@@ -205,6 +205,7 @@ struct App {
   Vec<Str> pendingAddPaths;   // files waiting for the name of a new shortlist
   // menus: files (right-click in the list), sidebar items, view options (right-click the column headings), browser options
   int menuSideKind = -1, menuSideIdx = -1;
+  int menuSideX = 0, menuSideY = 0;   // 10.81: where that right-click was (its Library... follow-up opens there)
   Str menuSidePath;
   void filesMenu(int entry, int x, int y);
   void filesMenuResult();
@@ -234,6 +235,7 @@ struct App {
   void soundMenu(int entry, int x, int y);
   void sortBySimilar(int entry);
   int menuEntry = -1;      // the sound the right-click menu is about
+  int menuEntryX = 0, menuEntryY = 0;   // 10.81: where that right-click was (a follow-up menu opens there, by the folder)
   Str simName;             // the list is ordered by likeness to this sound ("" = by name)
   // 9.17 dice: unlocked pads get a random sound of the same type from the Library; back undoes a roll
   struct DiceStep { int eng = 0, n = 0; int pad[64]; Str path[64]; float st[64], en[64]; };
