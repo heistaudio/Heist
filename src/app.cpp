@@ -5859,6 +5859,12 @@ void App::drawBrowserMain() {
     if (tm == 0) { libType = -1; scroll = scrollT = 0; }
     else if (tm >= 2) { libType = tm - 1 == ST_COUNT ? ST_NONE : tm - 1; scroll = scrollT = 0; }
   }
+  // 10.82: the heading, as drawn - put back over the list once its rows are drawn, so a row scrolled part-way up
+  //   under it never shows through (an icon's lines crossed "Name" while the list sat between two rows)
+  static Vec<u32> headPx;
+  const Rect headR = cv.toPhys(Rect(123 + d, HEAD_Y2, 172 - d + w2, 20)).intersect(Rect(0, 0, cv.w, cv.h));
+  headPx.n = 0;
+  for (int y = headR.y; y < headR.b(); y++) for (int x = headR.x; x < headR.r(); x++) headPx.push(cv.px[y * cv.w + x]);
   Rect list(124 + d, ROWS_Y, 171 - d + w2, Max(0, ROWS_B - ROWS_Y));
   buildVis(libView);
   Vec<int>& vis = visRows;
@@ -6014,6 +6020,8 @@ void App::drawBrowserMain() {
     }
   }
   cv.popClip();
+  if (headPx.n == headR.w * headR.h)   // 10.82 (see headPx)
+    for (int y = headR.y, k = 0; y < headR.b(); y++) for (int x = headR.x; x < headR.r(); x++) cv.px[y * cv.w + x] = headPx[k++];
   // vertical scrollbar (always shown, like classic)
   {
     Rect tr(297 + w2, 205 + AH, 6, Max(0, ROWS_B - 209 - AH));   // (9.73: moves down under the Advanced search rows)
@@ -14921,6 +14929,8 @@ bool App::numBox(u32 id, Rect r, double* v, double step, double mn, double mx, c
   return *v != old;
 }
 
+// 10.82 (as designed): the slicer's grid lines sit back - each step's faint, every 4th a little stronger
+static u32 SoftGrid(u32 line, u32 back, bool major) { return MixColor(line, back, major ? 0.35f : 0.62f); }
 void App::drawSlicer() {
   Engine& e = p->E();
   Sample* s = sl.s;
@@ -15012,7 +15022,7 @@ void App::drawSlicer() {
   caption(610, 703, 99, "Extraction mode...");
   if (sl.transient) {
     static const u32 idSens = HashId("sl.sens");
-    Rect tr(752, 84, 86, 4);   // 9.72 (as designed): a short slider straight after Transient, Use layers after it
+    Rect tr(752, 82, 202, 7);   // 10.82 (as designed, measured): a long, thick track straight after Transient
     bool h = ui.mouseIn(Rect(tr.x - 6, 76, tr.w + 12, 18));
     if (h && in.pressed[0]) ui.active = idSens;
     float old = sl.sens;
@@ -15022,16 +15032,17 @@ void App::drawSlicer() {
     }
     if (h && in.wheel != 0) sl.sens = Clamp(sl.sens + in.wheel * 0.01f, 0.f, 1.f);
     if (sl.sens != old) detectNow = true;
-    cv.fill(Rect(tr.x, tr.y - 1, tr.w, tr.h + 2), 0xFFA9B0B4);                       // (light right of the handle,
-    cv.fill(Rect(tr.x, tr.y - 1, (int)(tr.w * sl.sens), tr.h + 2), 0xFF3A3F42);      //  dark left of it)
-    cv.circle(tr.x + tr.w * sl.sens, tr.y + 2.f, 6.f, h || ui.active == idSens ? 0xFF4A5054 : 0xFF303436);
+    const int kx = tr.x + (int)lroundf(tr.w * sl.sens);   // 10.82 (as designed): one colour either side, a gap round the handle
+    if (kx - 9 > tr.x) cv.fill(Rect(tr.x, tr.y, kx - 9 - tr.x, tr.h), 0xFF3E4246);
+    if (kx + 9 < tr.r()) cv.fill(Rect(kx + 9, tr.y, tr.r() - kx - 9, tr.h), 0xFF3E4246);
+    cv.circle((float)kx, tr.y + tr.h * 0.5f, 7.5f, h || ui.active == idSens ? 0xFF4A5054 : 0xFF222527);
     if (h || ui.active == idSens) {
       hint = Str::fmt("Sensitivity: %03d%%", (int)lroundf(sl.sens * 100)).c();   // ("075%", as designed)
       hint.at = Rect((int)(tr.x + tr.w * sl.sens) - 6, 78, 12, 12);
       hint.has = true;
       if (ui.active == idSens) tipNow = true;
     }
-    caption(752, 838, 99, "Sensitivity");
+    caption(752, 954, 99, "Sensitivity");
   } else {
     double dv = sl.divisions;
     if (numBox(HashId("sl.div"), Rect(753, 76, 50, 18), &dv, 0.2, 1, 512, "%.0f")) {
@@ -15041,11 +15052,11 @@ void App::drawSlicer() {
     caption(735, 821, 99, "Divisions");
     if (ui.mouseIn(Rect(753, 76, 50, 18))) hint = "Divisions: number of equal slices";
   }
-  if (btn(HashId("sl.layers"), Rect(854, 76, 65, 18), "Use layers", sl.useLayers)) { sl.useLayers = !sl.useLayers; sl.patDirty = true; detectNow = sl.transient; }
-  if (ui.mouseIn(Rect(854, 76, 65, 18))) hint = Str::fmt("Extracted Slices are assigned to multiple layers: %s", sl.useLayers ? "On" : "Off").c();
+  if (btn(HashId("sl.layers"), Rect(sl.transient ? 971 : 854, 76, 65, 18), "Use layers", sl.useLayers)) { sl.useLayers = !sl.useLayers; sl.patDirty = true; detectNow = sl.transient; }
+  if (ui.mouseIn(Rect(sl.transient ? 971 : 854, 76, 65, 18))) hint = Str::fmt("Extracted Slices are assigned to multiple layers: %s", sl.useLayers ? "On" : "Off").c();
   // 10.33 (the classic slicer's Classify, with Transient): slices sorted by drum type onto pads 1-4 / 5-8 / 9-12 / 13-16
   if (sl.transient) {
-    Rect cr(922, 76, 55, 18);
+    Rect cr(1039, 76, 55, 18);
     if (btn(HashId("sl.classify"), cr, "Classify", sl.classify)) {
       sl.classify = !sl.classify;
       sl.patDirty = true;
@@ -15055,7 +15066,7 @@ void App::drawSlicer() {
     if (ui.mouseIn(cr)) hint = Str::fmt("Classify slices as a specific type of drum and allocate to pads based on this analysis: %s", sl.classify ? "On" : "Off").c();
   }
   if (!settings.autoLoad) {   // Extract buttons (classic shows them when Auto load is off; 10.33: after Classify when it shows)
-    const int xo = sl.transient ? 58 : 0;
+    const int xo = sl.transient ? 58 + 117 : 0;   // (10.82: after the longer Sensitivity)
     if (btn(HashId("sl.xboth"), Rect(934 + xo, 76, 65, 18), "Audio+Ptn")) { slicerExtract(true, true); p->setStatus(Str::fmt("Slices sent to the pads and the pattern%s", slicerFullNote().c()).c()); }
     if (ui.mouseIn(Rect(934 + xo, 76, 65, 18))) hint = "Extract Both Audio and Pattern Data";
     if (btn(HashId("sl.xaud"), Rect(1002 + xo, 76, 62, 18), "Audio")) { slicerExtract(true, false); p->setStatus(Str::fmt("Slices sent to the pads%s", slicerFullNote().c()).c()); }
@@ -15153,15 +15164,34 @@ void App::drawSlicer() {
     Rect lane(wv.x, wv.y + 8 + c * (wv.h - 8) / chans, wv.w, (wv.h - 8) / chans);
     int cy = lane.y + lane.h / 2;
     cv.hline(lane.x, lane.r(), cy, MixColor(Col.waveBg, Col.waveOut, 0.5f));
+    // 10.82 (as designed): a clean filled shape - each column's true peaks (it read 1 frame in (frames / 64) and missed
+    //   them: hairy, random spikes), the outline smoothed over its neighbours, its top and bottom pixels blended
+    static Vec<float> wMx, wMn;
+    while (wMx.n < wv.w) { wMx.push(0.f); wMn.push(0.f); }
     for (int x = 0; x < wv.w; x++) {
       int a = (int)F(wv.x + x), b = (int)F(wv.x + x + 1);
       if (b <= a) b = a + 1;
       float mn = 0, mx = 0;
-      int stride = Max(1, (b - a) / 64);
-      for (int i = a; i < b && i < s->frames; i += stride) { float v = s->ch[c][i]; mn = Min(mn, v); mx = Max(mx, v); }
-      bool in_ = a >= sl.a && a < sl.b;
-      int y0 = cy - (int)(mx * lane.h * 0.48f), y1 = cy - (int)(mn * lane.h * 0.48f);
-      cv.fill(Rect(wv.x + x, y0, 1, Max(1, y1 - y0 + 1)), in_ ? Col.waveFg : Col.waveOut);
+      int stride = Max(1, (b - a) / 2048);
+      for (int i = Max(0, a); i < b && i < s->frames; i += stride) { float v = s->ch[c][i]; mn = Min(mn, v); mx = Max(mx, v); }
+      wMx[x] = mx; wMn[x] = mn;
+    }
+    for (int x = 0; x < wv.w; x++) {
+      float mx = 0, mn = 0, wsum = 0;
+      for (int d = -2; d <= 2; d++) {
+        int k = Clamp(x + d, 0, wv.w - 1);
+        float w = (float)(3 - abs(d));
+        mx += wMx[k] * w; mn += wMn[k] * w; wsum += w;
+      }
+      mx /= wsum; mn /= wsum;
+      int a = (int)F(wv.x + x);
+      const u32 wc = a >= sl.a && a < sl.b ? Col.waveFg : Col.waveOut;
+      const float yt = cy - mx * lane.h * 0.48f, yb = cy - mn * lane.h * 0.48f + 1.f;
+      const int it = (int)ceilf(yt), ib = (int)floorf(yb);
+      if (ib > it) cv.fill(Rect(wv.x + x, it, 1, ib - it), wc);
+      const float ft = it - yt, fb = yb - ib;
+      if (ft > 0.02f) cv.fill(Rect(wv.x + x, it - 1, 1, 1), WithA(wc, (int)(ft * 255)));
+      if (fb > 0.02f) cv.fill(Rect(wv.x + x, ib, 1, 1), WithA(wc, (int)(fb * 255)));
     }
     if (c == 1) cv.hline(wv.x, wv.r(), lane.y, Col.line);
   }
@@ -15485,7 +15515,8 @@ void App::drawSlicer() {
   // ---- pattern viewer (read-only): the current pattern, pad 1 at the bottom
   const int slDy = Min(0, gExtH);   // 10.41: a window shorter than the default - the pattern viewer shorter, Cancel / Done higher
   Rect pv(SL_X, SL_PAT_Y, SL_W, Max(40, SL_PAT_B + slDy - SL_PAT_Y));
-  cv.fill(pv, Col.decor == DECOR_BRICKS ? Col.gLight : Col.gridBackdrop);   // (10.47, Bricks: the navy plate, as the pattern grid)
+  const u32 gBack = Col.decor == DECOR_BRICKS ? Col.gLight : Col.gridBackdrop;
+  cv.fill(pv, gBack);   // (10.47, Bricks: the navy plate, as the pattern grid)
   const Pattern& P = p->S().pats[Clamp(p->S().current, 0, Sequencer::kPatterns - 1)];
   int cols = Clamp(P.length, 1, Pattern::kMaxSteps);
   // 9.72 (as designed): one row per slice (up to 16), as many as the pattern uses past that in steps of 16; beat
@@ -15502,9 +15533,9 @@ void App::drawSlicer() {
   cv.fill(Rect(pv.x, pv.y, Max(1, (int)cw), pv.h), WithA(Col.accent, 0x70));
   for (int c = 0; c <= cols; c++) {
     int x = pv.x + (int)(c * cw);
-    cv.vline(x, pv.y, pv.b(), Col.decor ? (c % 4 == 0 ? Col.gMajor : Col.cellEdge) : c % 4 == 0 ? Col.lineHi : Col.line);
+    cv.vline(x, pv.y, pv.b(), SoftGrid(Col.decor ? (c % 4 == 0 ? Col.gMajor : Col.cellEdge) : c % 4 == 0 ? Col.lineHi : Col.line, gBack, c % 4 == 0));
   }
-  for (int r = 0; r <= rows; r++) cv.hline(pv.x, pv.r(), pv.y + (int)(r * rh), Col.decor ? ((rows - r) % 4 == 0 ? Col.gMajor : Col.cellEdge) : (rows - r) % 4 == 0 ? Col.lineHi : Col.line);
+  for (int r = 0; r <= rows; r++) cv.hline(pv.x, pv.r(), pv.y + (int)(r * rh), SoftGrid(Col.decor ? ((rows - r) % 4 == 0 ? Col.gMajor : Col.cellEdge) : (rows - r) % 4 == 0 ? Col.lineHi : Col.line, gBack, (rows - r) % 4 == 0));
   for (int r = 0; r < rows; r++) {
     int pad = r;
     int y = pv.y + (int)((rows - 1 - r) * rh);
@@ -15512,7 +15543,8 @@ void App::drawSlicer() {
       if (P.vel[pad][c] && Col.decor == DECOR_HEAT) HeatNote(cv, Rect(pv.x + (int)(c * cw) + 4, y + 4, Max(3, (int)cw - 7), Max(3, (int)rh - 7)), P.vel[pad][c]); else
       if (P.vel[pad][c] && Col.decor == DECOR_BRICKS) BricksNote(cv, Rect(pv.x + (int)(c * cw) + 2, y + 3, Max(3, (int)cw - 3), Max(3, (int)rh - 4)), RowColor(pad)); else
       if (P.vel[pad][c] && Col.decor == DECOR_ARCADE) ArcadeBox(cv, Rect(pv.x + (int)(c * cw) + 2, y + 2, Max(3, (int)cw - 3), Max(3, (int)rh - 3)), RowColor(pad)); else
-      if (P.vel[pad][c]) cv.rrect(Rect(pv.x + (int)(c * cw) + 2, y + 2, Max(3, (int)cw - 4), Max(3, (int)rh - 4)), 2, Col.rowTint ? RowColor(pad) : Col.text);
+      if (P.vel[pad][c] && Col.rowTint) cv.rrect(Rect(pv.x + (int)(c * cw) + 2, y + 2, Max(3, (int)cw - 4), Max(3, (int)rh - 4)), 2, RowColor(pad)); else
+      if (P.vel[pad][c]) NoteBar(cv, Rect(pv.x + (int)(c * cw) + 2, y + 2, Max(3, (int)cw - 4), Max(3, (int)rh - 4)), P.vel[pad][c], 0);   // 10.82: dark, as the pattern grid's (Col.text: white on HEIST Dark)
   }
   if (ui.mouseIn(pv)) hint = "Pattern viewer: the current pattern (it changes when the pattern is extracted)";
   // ---- Cancel / Done, and the help line
