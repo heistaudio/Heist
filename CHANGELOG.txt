@@ -1,6 +1,14 @@
 Heist - changelog
 =================
 
+10.82  (6 December 2026)
+
+- Slicer: the waveform is drawn cleaner and smoother.
+- Slicer: the Sensitivity slider is longer and thicker.
+- Slicer: the notes under the waveform are dark bars in every skin (they were white in HEIST Dark), and the grid
+  there is softer.
+- Browser: icons no longer show through the Name heading while you scroll the list.
+
 10.81  (5 December 2026)
 
 - Browser: after "Add this folder to the Library..." the menu that asks to confirm opens next to the folder you
