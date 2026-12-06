@@ -5,7 +5,7 @@ and shape it with mixers, effects and modulation. It runs inside your DAW as a V
 CLAP instrument on Windows and Linux.
 
 I built it for my own beats and kept adding to it until it did everything I needed, so
-now I share it. Download it from Buy Me a Coffee, or build it from the full source code here.
+now I share it. Download the ready-to-use build below, or build it from the full source code here.
 
 ## What it does
 
@@ -19,7 +19,7 @@ now I share it. Download it from Buy Me a Coffee, or build it from the full sour
 
 ## Download
 
-Grab the ready-to-use build from **[buymeacoffee.com/heistaudio](https://buymeacoffee.com/heistaudio)**.
+Grab the ready-to-use build from the **[latest release](https://github.com/heistaudio/Heist/releases/latest)**.
 64-bit, Windows and Linux.
 
 ## Install
@@ -67,6 +67,29 @@ Once the Library has sounds:
   Library; **Patterns** and **Swing** work without it.
 
 A pad with a closed lock keeps its sound when you roll.
+
+## Export
+
+**File > Export audio...** writes WAV files. Pick what to render under **Source**:
+
+- **All Engine Patterns** — every engine's current pattern together
+- **Current Engine Pattern** — the pattern you are looking at
+- **Song** — the whole arrangement
+- **One-shots (pads)** — one file per pad with a sound, named after the pad
+
+Then pick how it is written under **Files**:
+
+- **Stereo Mixdown** — one file, everything mixed, exactly what you hear
+- **Single Output** — one file holding only what you routed to the output you pick
+- **All assigned outputs (multiple files)** — one file per output in use, named " - Master",
+  " - Out 2" and so on. Outputs nothing plays through are skipped.
+
+**For stems**, set each pad's **Out** in the PAD MIXER to its own sub-output, then export
+with "All assigned outputs". Every file is the same length, so they line up in your DAW.
+
+**Normalization mode** decides what happens when the mix clips. "Prompt if clipping
+detected" asks you; the other two normalize for you. **Loop** renders two passes so the
+tail of the last hit carries over, and **AutoCrop** trims the silence off the end.
 
 ## Build it yourself
 
