@@ -4771,6 +4771,7 @@ void App::filesMenu(int entry, int x, int y) {
   int n = 0;
   auto add = [&](const char* t, int act) { if (n < 64) { gFilesAct[n] = act; items[n++] = t; } };
   menuEntry = entry;
+  menuEntryX = x; menuEntryY = y;
   bool lib = IsLibPath(folder.c());
   bool real = !folder.empty() && !IsVirt(folder.c()) && !lib;
   bool results = !strcmp(folder.c(), "\x02search") || !strncmp(folder.c(), "\x02ss:", 4);   // 10.14: search results
@@ -4860,7 +4861,7 @@ void App::filesMenuResult() {
       }
       break;
     case 102: if (entry >= 0 && entry < entries.n) { LB.setUserType(entries[entry].path.c(), -1); p->setStatus("Type: from its name / its sound again"); } break;
-    case 110: if (entry >= 0 && entry < entries.n) folderMenu(entries[entry].path.c(), in.mx, in.my); break;
+    case 110: if (entry >= 0 && entry < entries.n) folderMenu(entries[entry].path.c(), menuEntryX, menuEntryY); break;   // 10.81: by the folder, not at the menu's last row
     case 120:   // 9.39: Copy path
       if (entry >= 0 && entry < entries.n && clipSet) {
         clipSet(platform, entries[entry].path.c());

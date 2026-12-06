@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+10.81  (5 December 2026)
+
+- Browser: after "Add this folder to the Library..." the menu that asks to confirm opens next to the folder you
+  right-clicked. It used to open wherever the mouse let go of the first menu - down by the pads.
+- A first run now starts in the Midnight skin. Anyone who already picked a skin keeps theirs.
+
 10.80  (5 December 2026)
 
 - Song (Windows): drawing, moving and sizing parts, the selection box, and dragging the loop or the play marker now
