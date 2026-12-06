@@ -10,7 +10,7 @@
 #define PLUG_NAME "Heist"
 #define PLUG_VENDOR "Heist"
 #define HEIST_VER_MAJOR 10
-#define HEIST_VER_MINOR 87
+#define HEIST_VER_MINOR 88
 #define PLUG_VERSION (HEIST_VER_MAJOR * 1000 + (HEIST_VER_MINOR < 10 ? HEIST_VER_MINOR * 100 : 900 + HEIST_VER_MINOR))   // 9.1 -> 9100, 9.10 -> 9910
 #define PLUG_ID 0x52775068     // kept from the first builds so saved DAW projects still open
 
