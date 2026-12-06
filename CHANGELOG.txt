@@ -1,6 +1,10 @@
 Heist - changelog
 =================
 
+10.86  (6 December 2026)
+
+- Browser: the mouse wheel scrolls the file list twice as fast (it was slow in a long list of samples).
+
 10.85  (6 December 2026)
 
 - Slicer: the Sensitivity slider's track shows in the dark skins too (in Midnight only the knob showed).

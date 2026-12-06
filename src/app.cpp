@@ -5871,7 +5871,7 @@ void App::drawBrowserMain() {
   int visible = list.h / RH;
   listVisible = Max(1, visible);
   int maxScroll = Max(0, vis.n - visible);
-  if (ui.mouseIn(list) && in.wheel != 0) scrollT -= in.wheel / 3.f;   // 10.10 (as designed): a third of a row a notch
+  if (ui.mouseIn(list) && in.wheel != 0) scrollT -= in.wheel * (2.f / 3.f);   // 10.86: two thirds of a row a notch (10.10: a third - slow in a long list)
   scrollT = Clamp(scrollT, 0.f, (float)maxScroll);
   scroll = Clamp(scroll, 0.f, (float)maxScroll);
   if (fabsf(scrollT - scroll) > 0.002f) {   // glide there (about 80 ms), then stop exactly on it
@@ -6269,7 +6269,7 @@ void App::drawBrowser() {
   Vec<int>& vis = visRows;
   listVisible = Max(1, visible);
   int maxScroll = Max(0, vis.n - visible);
-  if (ui.mouseIn(list) && in.wheel != 0) scrollT -= in.wheel / 3.f;   // 10.10 (as designed): a third of a row a notch
+  if (ui.mouseIn(list) && in.wheel != 0) scrollT -= in.wheel * (2.f / 3.f);   // 10.86: two thirds of a row a notch (10.10: a third - slow in a long list)
   scrollT = Clamp(scrollT, 0.f, (float)maxScroll);
   scroll = Clamp(scroll, 0.f, (float)maxScroll);
   if (fabsf(scrollT - scroll) > 0.002f) {
