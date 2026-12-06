@@ -16,6 +16,7 @@ int FindSlices(const Sample* s, int from, int to, int divisions, float sensitivi
 
 // The slicer's BPM and Bars for a region this long (seconds)
 double SlicerBpm(double seconds, double* bars);
+double BpmFromName(const char* path);   // 10.84
 
 // Loop length in beats at this tempo, rounded to 1, 2, 4, 8 or 16 (whichever is closest).
 int LoopBeats(const Sample* s, double tempo);

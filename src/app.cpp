@@ -14438,6 +14438,8 @@ void App::slicerTempo() {
   double secs = (sl.b - sl.a) / sl.s->rate;
   double bars = 1;
   sl.bpm = SlicerBpm(secs, &bars);
+  const double nb = BpmFromName(sl.path.c());   // 10.84: a tempo in the file's name wins (a 24-bar loop was read as 1 bar at 120)
+  if (nb > 0) { sl.bpm = nb; bars = Clamp(floor(secs * nb / 240 + 0.5), 1.0, 64.0); }
   sl.bars = bars;
   sl.beats = 0;
 }
