@@ -9270,7 +9270,7 @@ bool App::exportAudio(int source, int pattern, const char* basePath, bool forDra
     static char t[64];
     snprintf(t, sizeof t, "!Clipping detected (peak %+.1f dB)", 20 * log10f(pk));
     static const char* items[4] = {t, "-", "Normalize (peaks to 0 dB)", "Keep it as it is"};
-    ui.openMenu(kIdClipAsk, in.mx, in.my, items, 4);
+    ui.openMenu(kIdClipAsk, W / 2 - 110, H / 2 - 40, items, 4);   // 10.87: in the middle (the mouse was on the save dialog, so the question could open off to the side and be missed)
     return true;
   }
   return exportFinish(false);
@@ -9473,7 +9473,7 @@ int App::exportShots(const char* dir) {
     static char t[80];
     snprintf(t, sizeof t, "!Clipping detected in %d file%s (peak %+.1f dB)", exShotClip.n, exShotClip.n == 1 ? "" : "s", 20 * log10f(worst));
     static const char* items[4] = {t, "-", "Normalize them (peaks to 0 dB)", "Keep them as they are"};
-    ui.openMenu(kIdShotClip, in.mx, in.my, items, 4);
+    ui.openMenu(kIdShotClip, W / 2 - 110, H / 2 - 40, items, 4);   // 10.87: in the middle, as the export question
   }
   firstFrame = true;
   return written;
