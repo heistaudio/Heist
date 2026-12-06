@@ -526,7 +526,7 @@ Str ConfigPath() {
 
 // 9.39: the skins' names as Heist.cfg keeps them
 static const int kSkinCount = 6;
-static const char* const kSkinNames[kSkinCount] = {"HEIST", "HEIST Dark", "Bricks", "Arcade", "Heat", "Midnight"};   // (10.43: Blue Matrix renamed Midnight; 9.92: a removed skin's name in a settings file leaves the default, HEIST Dark)
+static const char* const kSkinNames[kSkinCount] = {"HEIST", "HEIST Dark", "Bricks", "Arcade", "Heat", "Midnight"};   // (10.43: Blue Matrix renamed Midnight; 9.92: a removed skin's name in a settings file leaves the default - 10.81: Midnight)
 
 void Settings::load() {
   Str p = ConfigPath();

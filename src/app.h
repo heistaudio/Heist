@@ -205,6 +205,7 @@ struct App {
   Vec<Str> pendingAddPaths;   // files waiting for the name of a new shortlist
   // menus: files (right-click in the list), sidebar items, view options (right-click the column headings), browser options
   int menuSideKind = -1, menuSideIdx = -1;
+  int menuSideX = 0, menuSideY = 0;   // 10.81: where that right-click was (its Library... follow-up opens there)
   Str menuSidePath;
   void filesMenu(int entry, int x, int y);
   void filesMenuResult();

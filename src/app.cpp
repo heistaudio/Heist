@@ -4976,6 +4976,7 @@ void App::sideMenu(int kind, int idx, const char* path, int x, int y) {
   auto add = [&](const char* t, int act) { if (n < 32) { gSideAct[n] = act; items[n++] = t; } };
   menuSideKind = kind;
   menuSideIdx = idx;
+  menuSideX = x; menuSideY = y;
   menuSidePath = path;
   bool rv = revealFile != nullptr;
   // 9.72 (as designed): Reveal "<the item>" in Explorer
@@ -5038,7 +5039,7 @@ void App::sideMenuResult() {
   if (act == 1) {
     if (kind == 5 && k >= 0 && k < settings.savedSearches.n) { SearchDef d; if (DecodeSearch(settings.savedSearches[k].c(), d)) path = d.from.c(), revealFile(platform, path); }
     else if (revealFile) revealFile(platform, path);
-  } else if (act == 9) folderMenu(path, in.mx, in.my);
+  } else if (act == 9) folderMenu(path, menuSideX, menuSideY);   // 10.81: by the item right-clicked, not at the menu's last row
   else if (act == 2) {   // Set name...
     if (kind == 3) { renameTarget = 3500; renameBuf = favName(path); pendingAddPaths.clear(); pendingAddPaths.push(menuSidePath); }
     else if (kind == 5 && k < settings.savedSearches.n) { SearchDef d; DecodeSearch(settings.savedSearches[k].c(), d); renameTarget = 3300 + k; renameBuf = d.name; }

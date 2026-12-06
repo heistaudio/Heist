@@ -51,7 +51,8 @@ The dice and Generate pick sounds from your Library, which starts empty. Point H
 sample folders once:
 
 1. Open the **Browser** tab on the left and find a folder of samples.
-2. Right-click the folder and choose **Add this folder to the Library**.
+2. Right-click the folder, choose **Add this folder to the Library...**, then confirm with
+   **Add … to the Library**.
 3. Heist scans it and sorts what it finds by type — kick, snare, hat and so on. The count
    climbs as it goes; a big pack takes a minute.
 
@@ -60,8 +61,8 @@ everything it found, or filter it by type.
 
 Once the Library has sounds:
 
-- **Dice** — rolls fresh sounds onto the pads. Browsing inside one pack first keeps the roll
-  inside that pack.
+- **Dice** — rolls fresh sounds onto the pads. Open one pack under **Library** first to keep
+  the roll inside that pack.
 - **Generate** — builds a beat in the genre you pick. Its **Sounds** option draws from the
   Library; **Patterns** and **Swing** work without it.
 
