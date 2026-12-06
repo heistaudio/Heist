@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+10.87  (6 December 2026)
+
+- Export: the "clipping detected" question now opens in the middle of the window. It used to open where the mouse last
+  was inside the plugin, so after the save dialog it could appear off to the side, get dismissed by the next click, and
+  the export would end with no file written.
+
 10.86  (6 December 2026)
 
 - Browser: the mouse wheel scrolls the file list twice as fast (it was slow in a long list of samples).
