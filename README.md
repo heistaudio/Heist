@@ -5,7 +5,7 @@ and shape it with mixers, effects and modulation. It runs inside your DAW as a V
 CLAP instrument on Windows and Linux.
 
 I built it for my own beats and kept adding to it until it did everything I needed, so
-now I share it. Download it from Buy Me a Coffee, with the full source code here.
+now I share it. Download it from Buy Me a Coffee, or build it from the full source code here.
 
 ## What it does
 
