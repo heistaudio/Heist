@@ -737,37 +737,50 @@ struct FxPhaser : FxDsp {
   void reset() override { memset(st, 0, sizeof(st)); fb[0] = fb[1] = 0; ph = 0; }   // (10.74: and the LFO)
 };
 
-struct FxFilterDsp : FxDsp {   // 9.29: 1-pole, non-resonant high and low pass
-  OnePole lp, hp;
+struct FxFilterDsp : FxDsp {   // 10.90: as designed - HP 3-pole (a 2-pole state-variable HP, q 1, and a 1-pole HP), LP 2-pole Butterworth
+  Svf2 sv;
+  double p1 = 0, hx[2] = {0, 0}, hy[2] = {0, 0};
+  BiquadT<double> lp;
   float fl = -1, fh = -1;
   FxFilterDsp(double s) { sr = s; }
+  static void hpCoefs(double sr, double hz, double* f, double* p) {
+    hz = fmin(hz, sr * 0.15);   // (the knob stops at 1 kHz; this keeps the q 1 state-variable stage stable at any rate: f^2 + 2f < 4)
+    *f = 2 * sin(0.5 * kTwoPi * hz / sr); *p = exp(-kTwoPi * hz / sr);
+  }
   void update(const float* p) {
-    if (p[0] != fl) { fl = p[0]; lp.set(sr, fl); }
-    if (p[1] != fh) { fh = p[1]; hp.set(sr, fh); }
+    if (p[0] != fl) { fl = p[0]; lp.set(0, sr, fl, 0.7071067811865476); }
+    if (p[1] != fh) { fh = p[1]; hpCoefs(sr, fh, &sv.f, &p1); sv.q = 1; }
   }
   void process(float* L, float* R, int n, const float* p, double) override {
     update(p);
     bool on_h = p[2] > 0.5f, on_l = p[3] > 0.5f;
-    for (int i = 0; i < n; i++) {
-      float l = L[i], r = R[i];
-      if (on_h) { l = hp.hp(l, 0); r = hp.hp(r, 1); }
-      if (on_l) { l = lp.lp(l, 0); r = lp.lp(r, 1); }
-      L[i] = l; R[i] = r;
-    }
+    float* io[2] = {L, R};
+    for (int c = 0; c < 2; c++)
+      for (int i = 0; i < n; i++) {
+        double x = io[c][i];
+        if (on_h) {
+          double l, b, h;
+          sv.run(x, c, &l, &b, &h);
+          double y = h - hx[c] + p1 * hy[c];   // 1-pole HP: (1 - z^-1) / (1 - p z^-1)
+          hx[c] = h; hy[c] = Flush(y); x = y;
+        }
+        if (on_l) x = lp.run((float)x, c);
+        io[c][i] = (float)x;
+      }
   }
   float response(const float* p, float hz) override {
-    update(p);
-    float m = 1;
-    if (p[2] > 0.5f) {   // 1 - LP (complex)
-      double w = kTwoPi * hz / sr, q = 1 - hp.a;
-      double dr = 1 - q * cos(w), di = q * sin(w), dd = dr * dr + di * di;
-      double lr = hp.a * dr / dd, li = -hp.a * di / dd;
-      m *= (float)sqrt((1 - lr) * (1 - lr) + li * li);
+    double m = 1, w = kTwoPi * hz / sr;
+    if (p[2] > 0.5f) {
+      double f, pp, re, im;
+      hpCoefs(sr, p[1], &f, &pp);
+      Svf2::resp(f, 1, w, 0, 0, 1, &re, &im);
+      double c = cos(w), s = sin(w), dr = 1 - pp * c, di = pp * s;   // 1-pole: |1 - z^-1| / |1 - p z^-1|
+      m *= sqrt(re * re + im * im) * sqrt((1 - c) * (1 - c) + s * s) / sqrt(dr * dr + di * di);
     }
-    if (p[3] > 0.5f) m *= lp.magLP(sr, hz);
-    return m;
+    if (p[3] > 0.5f) { BiquadT<double> t; t.set(0, sr, p[0], 0.7071067811865476); m *= t.mag(sr, hz); }
+    return (float)m;
   }
-  void reset() override { lp.clear(); hp.clear(); }
+  void reset() override { sv.clear(); lp.clear(); hx[0] = hx[1] = hy[0] = hy[1] = 0; }
 };
 
 static inline float Shape(int algo, float x) {
@@ -1273,7 +1286,7 @@ const float* FxDspUnits(int type, const float* in, float* out) {
       copy(); out[2] = DbG(in[2]); return out;
     case FX_HILO: copy(); out[1] = Clamp(in[1], 0.f, 1.f) * 2 - 1; return out;   // (Balance 0 .. 100 %, 50 % level)
     case FX_DRUMDYN: copy(); out[0] = Clamp(in[0], 0.f, 1.f) * 2 - 1; out[1] = Clamp(in[1], 0.f, 1.f) * 2 - 1; return out;
-    case FX_COMB: copy(); out[1] = Clamp(StHz(in[1]), 5.f, 20000.f); return out;
+    case FX_COMB: copy(); out[1] = Clamp(StHz(in[1]), 5.f, 28160.f); return out;
     case FX_FREQSHIFT: copy(); out[0] = 440.f * (powf(2.f, in[0] / 12.f) - 1.f); out[1] = DbG(in[1]); return out;
     case FX_SHAPEDIST: return in;   // (9.78: the device takes Drive, Post Freq and Restore as 0 .. 1, as designed knobs)
     case FX_MAUL:

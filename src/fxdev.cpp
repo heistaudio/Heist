@@ -664,65 +664,135 @@ struct FxEnhancer : FxDsp {
 // ================================================================ Filters
 static inline float SvfK(float res) { return 2.f - 1.95f * Clamp(res, 0.f, 1.f); }
 
+// 10.90: the Modulated Filter as designed (measured): a 1x two-integrator SVF (Svf2), q = 2 (1 - sqrt(1.2 Resonance))
+// (below 0 past 0.833: it rings on, held by a soft clip on the band state); f and q from the cutoff (w = 2 pi fc / sr)
+// with the measured corrections below - at low w they are f = 2 sin(w/2) (1 - q w / 6), q * sin(w) / w; the input
+// is softly clipped, tanh(0.82 x) / 0.82. Modes: LP, BP (raw), HP, LP - HP, LP + HP.
+static const float kMfW[14] = {0.f, 0.0627f, 0.095f, 0.144f, 0.2183f, 0.3309f, 0.5015f, 0.7602f, 1.1522f, 1.7464f, 2.0626f, 2.4358f, 2.8766f, 3.14159265f};
+static const float kMfF[2][14] = {   // f / (2 sin(w/2)) at q 2 and at q 0.4536
+  {1.f, 0.97896f, 0.96831f, 0.95198f, 0.92734f, 0.89015f, 0.83473f, 0.74077f, 0.63430f, 0.48980f, 0.42803f, 0.37422f, 0.33914f, 0.33377f},
+  {1.f, 0.99526f, 0.99210f, 0.98839f, 0.98288f, 0.97441f, 0.96174f, 0.94302f, 0.91638f, 0.88153f, 0.85201f, 0.74490f, 0.67510f, 0.66440f}};
+static const float kMfQ[2][14] = {   // the q used / q
+  {1.f, 0.99940f, 0.99855f, 0.99655f, 0.99210f, 0.98195f, 0.95910f, 0.90290f, 0.80190f, 0.60830f, 0.50945f, 0.41335f, 0.34555f, 0.33660f},
+  {1.f, 0.99934f, 0.99846f, 0.99647f, 0.99228f, 0.98236f, 0.95988f, 0.91138f, 0.81349f, 0.67108f, 0.56200f, 0.45600f, 0.38120f, 0.37130f}};
+static inline void MfCoefs(double w, double q0, double* f, double* q) {
+  w = Clamp(w, 0.0, 3.14159265);
+  int i = 0;
+  while (i < 12 && w > kMfW[i + 1]) i++;
+  double u = (w - kMfW[i]) / (kMfW[i + 1] - kMfW[i]), t = Clamp((2 - q0) / (2 - 0.4536), 0.0, 1.3);
+  double F2 = kMfF[0][i] + u * (kMfF[0][i + 1] - kMfF[0][i]), F4 = kMfF[1][i] + u * (kMfF[1][i + 1] - kMfF[1][i]);
+  double Q2 = kMfQ[0][i] + u * (kMfQ[0][i + 1] - kMfQ[0][i]), Q4 = kMfQ[1][i] + u * (kMfQ[1][i + 1] - kMfQ[1][i]);
+  *f = 2 * sin(w / 2) * (F2 + t * (F4 - F2));
+  *q = q0 * (Q2 + t * (Q4 - Q2));
+}
+// (res is the knob 0..1 - the panel shows it as 0..1.2, FxDspUnits divides that back - so q0 < 0 above 0.833: self-oscillation, measured from 0.85)
+static inline double MfQ0(float res) { return 2 * (1 - sqrt(1.2 * Clamp(res, 0.f, 1.f))); }
+static inline float MfIn(float x) { return tanhf(0.82f * x) * (1 / 0.82f); }
 struct FxModFilter : FxDsp {
-  Svf f;
+  Svf2 f;
   EnvF env;
   int cnt = 0;
   float kA = -1, kD = -1;
   FxModFilter(double s) { sr = s; }
+  static double Out(int mode, double l, double b, double h) {
+    switch (mode) { case 0: return l; case 1: return b; case 2: return h; case 3: return l - h; default: return l + h; }
+  }
   void process(float* L, float* R, int n, const float* p, double) override {
-    if (p[3] != kA || p[4] != kD) { kA = p[3]; kD = p[4]; env.set(sr, Clamp(p[3], 0.1f, 1000.f), Clamp(p[4], 1.f, 10000.f)); }   // (9.76: the design's ranges)
+    if (p[3] != kA || p[4] != kD) { kA = p[3]; kD = p[4]; env.set(sr, 5.0 * Clamp(p[3], 0.1f, 1000.f), 0.4 * Clamp(p[4], 1.f, 10000.f)); }   // (10.90: measured - the follower's attack runs about 5x the knob's time, its release about 0.4x)
     int mode = Clamp((int)lroundf(p[2]), 0, 4);
-    float k = SvfK(p[1]), depth = Clamp(p[5], -1.f, 1.f);
+    double q0 = MfQ0(p[1]);
+    float depth = Clamp(p[5], -1.f, 1.f);
     for (int i = 0; i < n; i++) {
       float e = env.run(Max(fabsf(L[i]), fabsf(R[i])));
-      if (cnt-- <= 0) {   // the envelope moves the cutoff up to 6 octaves either way
+      if (cnt-- <= 0) {   // 10.90: the envelope moves the cutoff up to 9 octaves either way, about a level of -22 dB (x depth) (measured)
         cnt = 8;
-        f.set(sr, Clamp(p[0] * powf(2.f, depth * 6.f * Min(e * 1.5f, 1.f)), 20.f, 20000.f), k);
+        double oct = 9.0 * depth * tanh((fabs(depth) * e - 0.076) / 0.093);   // (below that level it moves the other way)
+        double hz = Clamp((double)p[0] * pow(2.0, oct), 1.0, sr * 0.5);
+        MfCoefs(kTwoPi * hz / sr, q0, &f.f, &f.q);
       }
-      float io[2] = {tanhf(L[i] * 0.8f) * 1.25f, tanhf(R[i] * 0.8f) * 1.25f};
+      float* io[2] = {L, R};
       for (int c = 0; c < 2; c++) {
-        float lp, bp, hp, y;
-        f.run(io[c], c, &lp, &bp, &hp);
-        switch (mode) {
-          case 0: y = lp; break;
-          case 1: y = bp * k; break;
-          case 2: y = hp; break;
-          case 3: y = lp - hp; break;
-          default: y = lp + hp; break;
-        }
-        io[c] = y;
+        double l, b, h;
+        f.run(MfIn(io[c][i]), c, &l, &b, &h);
+        f.bp[c] = tanh(0.8 * f.bp[c]) / 0.8;   // (the band state is softly clipped: a self-oscillation is held here, as designed)
+        io[c][i] = (float)Out(mode, l, b, h);
       }
-      L[i] = io[0];
-      R[i] = io[1];
     }
   }
   float response(const float* p, float hz) override {
-    static const int map[5] = {0, 1, 2, 3, 4};
-    return SvfMag(hz, p[0], SvfK(p[1]), map[Clamp((int)lroundf(p[2]), 0, 4)]);
+    double ff, qq, re, im;
+    MfCoefs(kTwoPi * Clamp((double)p[0], 1.0, sr * 0.5) / sr, MfQ0(p[1]), &ff, &qq);
+    int m = Clamp((int)lroundf(p[2]), 0, 4);
+    const double lo[5] = {1, 0, 0, 1, 1}, bo[5] = {0, 1, 0, 0, 0}, ho[5] = {0, 0, 1, -1, 1};
+    Svf2::resp(ff, qq, kTwoPi * hz / sr, lo[m], bo[m], ho[m], &re, &im);
+    return (float)sqrt(re * re + im * im);
   }
   void reset() override { f.clear(); env.e = 0; cnt = 0; }
 };
 
+// 10.90: the comb as designed (measured): drive -> soft clip; a 4-point Lagrange-read delay of one period of the pitch
+// (Negative: half a period, the echo inverted); out = a*s + b*read, 2 samples late; the line takes s + G*out through a
+// DC blocker (corner f0 / 8 pi), hard-clipped. a, b, G by Resonance from the measured table.
+static const float kCombR[20][3] = {   // a, b, G at Resonance 0, .05 .. 1 (b keeps its sign; Negative flips it)
+  {0.4933f, 0.4956f, 0.0f},    {0.4909f, 0.4944f, 0.0052f}, {0.4837f, 0.4907f, 0.0210f}, {0.4720f, 0.4847f, 0.0475f},
+  {0.4564f, 0.4767f, 0.0874f}, {0.4372f, 0.4666f, 0.1398f}, {0.4152f, 0.4547f, 0.2067f}, {0.3911f, 0.4413f, 0.2900f},
+  {0.3657f, 0.4268f, 0.3919f}, {0.3395f, 0.4112f, 0.5148f}, {0.3133f, 0.3951f, 0.6617f}, {0.2876f, 0.3786f, 0.8357f},
+  {0.2628f, 0.3619f, 1.0403f}, {0.2393f, 0.3454f, 1.2793f}, {0.2173f, 0.3292f, 1.5568f}, {0.1969f, 0.3135f, 1.8768f},
+  {0.1781f, 0.2983f, 2.2437f}, {0.1608f, 0.2838f, 2.6620f}, {0.1449f, 0.2701f, 3.1355f}, {0.1297f, 0.2573f, 3.6663f}};
+static inline void CombCoefs(float r, float* a, float* b, float* g) {
+  r = Clamp(r, 0.f, 1.f) * 20;   // (the table runs to 0.95; 0.95 .. 1.0 extrapolates the last two points linearly - loop gain 1.03 at 1.0: it rings on, held by the clip)
+  int i = Min((int)r, 18);
+  float t = r - i;
+  *a = kCombR[i][0] + t * (kCombR[i + 1][0] - kCombR[i][0]);
+  *b = kCombR[i][1] + t * (kCombR[i + 1][1] - kCombR[i][1]);
+  *g = kCombR[i][2] + t * (kCombR[i + 1][2] - kCombR[i][2]);
+}
+static inline float CombSat(float v) { return Clamp(tanhf(1.08f * v) * (1 / 1.08f), -0.855f, 0.855f); }
 struct FxComb : FxDsp {
-  DelayLine dl[2];
-  float y1[2] = {0, 0};
-  FxComb(double s) { sr = s; dl[0].init((int)(s / 15)); dl[1].init((int)(s / 15)); }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    float drive = DbG(p[0]);
-    double T = Clamp(sr / Clamp((double)p[1], 20.0, sr * 0.45), 2.0, (double)dl[0].size() - 4);   // (9.76: up to +72 st)
-    float fb = Clamp(p[2], 0.f, 1.f) * 0.985f * (p[3] > 0.5f ? -1.f : 1.f);
-    float norm = 1.f - 0.75f * fabsf(fb);
-    float* io[2] = {L, R};
-    for (int i = 0; i < n; i++)
-      for (int c = 0; c < 2; c++) {
-        float back = dl[c].at(T);
-        float y = io[c][i] * drive + fb * tanhf(back);
-        dl[c].push(Flush(y));
-        io[c][i] = y * norm;
-      }
+  float* line[2] = {nullptr, nullptr};
+  int mask = 0, w = 0;
+  bool ok = false;
+  float y1[2] = {0, 0}, y2[2] = {0, 0}, dx[2] = {0, 0}, dy[2] = {0, 0};
+  FxComb(double s) {
+    sr = s;
+    int n = 1; while (n < (int)(s / 4) + 8) n <<= 1;   // (down to 5 Hz)
+    for (int c = 0; c < 2; c++) line[c] = (float*)calloc(n, sizeof(float));
+    mask = n - 1;
+    ok = line[0] && line[1];
   }
-  void reset() override { dl[0].clear(); dl[1].clear(); }
+  ~FxComb() { free(line[0]); free(line[1]); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (!ok) return;   // (no memory for the line: pass the sound through)
+    float drive = DbG(p[0]), a, b, g;
+    CombCoefs(p[2], &a, &b, &g);
+    bool neg = p[3] > 0.5f;
+    double Tf = sr / Clamp((double)p[1], 5.0, sr), T = neg ? Tf * 0.5 : Tf;
+    T = Clamp(T, 1.0, (double)mask - 4);
+    if (neg) b = -b;
+    const double dcp = neg ? 1 - kTwoPi * 19.7 / sr : 1 - 0.25 / Tf;   // (measured: corner f0 / 8 pi; Negative: 19.7 Hz at any pitch)
+    int i0 = (int)T;
+    float t = (float)(T - i0);
+    const float k0 = -t * (t - 1) * (t - 2) / 6, k1 = (t + 1) * (t - 1) * (t - 2) / 2, k2 = -(t + 1) * t * (t - 2) / 2, k3 = (t + 1) * t * (t - 1) / 6;
+    float* io[2] = {L, R};
+    for (int i = 0; i < n; i++) {
+      for (int c = 0; c < 2; c++) {
+        float* d = line[c];
+        float s = CombSat(io[c][i] * drive);
+        float y = y2[c];                                   // (out is 2 samples late)
+        float hp = (float)(y - dx[c] + dcp * dy[c]);       // DC blocker on the way back
+        dx[c] = y; dy[c] = Flush(hp);
+        d[w] = Flush(Clamp(s + g * hp, -0.855f, 0.855f));   // written first: a delay under 2 reads this sample
+        float u = k0 * d[(w - i0 + 1) & mask] + k1 * d[(w - i0) & mask] + k2 * d[(w - i0 - 1) & mask] + k3 * d[(w - i0 - 2) & mask];
+        y2[c] = y1[c]; y1[c] = a * s + b * u;
+        io[c][i] = y;
+      }
+      w = (w + 1) & mask;
+    }
+  }
+  void reset() override {
+    for (int c = 0; c < 2; c++) { if (line[c]) memset(line[c], 0, (mask + 1) * sizeof(float)); y1[c] = y2[c] = dx[c] = dy[c] = 0; }
+    w = 0;
+  }
 };
 
 // the vintage filters: a 4-stage non-linear ladder whose taps are mixed into each Mode's response, plus extra poles after it

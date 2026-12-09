@@ -158,6 +158,30 @@ struct DelayLine {
   void clear() { memset(d, 0, (mask + 1) * sizeof(float)); }
 };
 
+// 10.90: the classic two-integrator state-variable filter, as designed (1x, double):
+// lp += f*bp; hp = x - lp - q*bp; bp += f*hp  ->  LP f^2 z^-1, BP f(1 - z^-1), HP (1 - z^-1)^2 over 1 - (2 - f^2 - fq) z^-1 + (1 - fq) z^-2
+struct Svf2 {
+  double f = 0.1, q = 1.4, lp[2] = {0, 0}, bp[2] = {0, 0};
+  void run(double x, int c, double* l, double* b, double* h) {
+    double L = lp[c] + f * bp[c];
+    double H = x - L - q * bp[c];
+    double B = bp[c] + f * H;
+    lp[c] = Flush(L); bp[c] = Flush(B);
+    *l = L; *b = B; *h = H;
+  }
+  // response at w (radians per sample): out = lo*LP + bo*BP + ho*HP
+  static void resp(double f, double q, double w, double lo, double bo, double ho, double* re, double* im) {
+    double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+    double a1 = -(2 - f * f - f * q), a2 = 1 - f * q;
+    double dr = 1 + a1 * c1 + a2 * c2, di = -a1 * s1 - a2 * s2;            // 1 + a1 z^-1 + a2 z^-2
+    double nr = lo * f * f * c1 + bo * f * (1 - c1) + ho * (1 - 2 * c1 + c2);
+    double ni = -lo * f * f * s1 + bo * f * s1 + ho * (2 * s1 - s2);
+    double dd = dr * dr + di * di;
+    *re = (nr * dr + ni * di) / dd; *im = (ni * dr - nr * di) / dd;
+  }
+  void clear() { lp[0] = lp[1] = bp[0] = bp[1] = 0; }
+};
+
 // topology-preserving state-variable filter (2-pole, resonant)
 struct Svf {
   float g = 0.1f, k = 1.4f, a1 = 0, a2 = 0, a3 = 0;
