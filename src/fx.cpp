@@ -960,13 +960,17 @@ struct FxLimiterDsp : FxDsp {
 
 // 10.89: both bells run at twice the sample rate (Os2), as designed (the top bells widen like that)
 struct FxPeq : FxDsp {
-  Biquad lo, hi;
+  BiquadT<double> lo, hi;   // (double: at twice the rate a low bell's float coefficients drift)
   Os2 os[2];
+  DryAlign dry;
   float k[6] = {-1, -1, -1, -1, -1, -1};
   FxPeq(double s) { sr = s; }
+  static void design(BiquadT<double>& lo, BiquadT<double>& hi, double sr, const float* p) {
+    lo.set(9, sr * 2, p[0], p[2], p[1]);
+    hi.set(9, sr * 2, p[3], p[5], p[4]);
+  }
   void update(const float* p) {
-    if (p[0] != k[0] || p[1] != k[1] || p[2] != k[2]) { k[0] = p[0]; k[1] = p[1]; k[2] = p[2]; lo.set(9, sr * 2, p[0], p[2], p[1]); }
-    if (p[3] != k[3] || p[4] != k[4] || p[5] != k[5]) { k[3] = p[3]; k[4] = p[4]; k[5] = p[5]; hi.set(9, sr * 2, p[3], p[5], p[4]); }
+    if (memcmp(k, p, sizeof k)) { memcpy(k, p, sizeof k); design(lo, hi, sr, p); }
   }
   void process(float* L, float* R, int n, const float* p, double) override {
     update(p);
@@ -980,8 +984,11 @@ struct FxPeq : FxDsp {
         io[c][i] = os[c].down(a, b);
       }
   }
-  float response(const float* p, float hz) override { update(p); return lo.mag(sr * 2, hz) * hi.mag(sr * 2, hz); }
-  void reset() override { lo.clear(); hi.clear(); os[0].clear(); os[1].clear(); }
+  // (designed into its own filters: the display must not touch the ones the audio thread is running)
+  float response(const float* p, float hz) override { BiquadT<double> a, b; design(a, b, sr, p); return a.mag(sr * 2, hz) * b.mag(sr * 2, hz); }
+  bool aligns() const override { return true; }
+  void alignDry(float* L, float* R, int n, int which) override { dry.run(L, R, n, which); }
+  void reset() override { lo.clear(); hi.clear(); os[0].clear(); os[1].clear(); dry.clear(); }
 };
 
 // 8-line feedback delay network with input diffusion
@@ -1287,7 +1294,11 @@ void FxChain::process(float* L, float* R, int n, double tempo, float* scratch) {
   float cm = Clamp(mix + xmix, 0.f, 1.f);
   float cm0 = cmRun < 0 ? cm : cmRun;
   cmRun = cm;
-  if (cm < 1 || cm0 < 1) { memcpy(dryL, L, n * sizeof(float)); memcpy(dryR, R, n * sizeof(float)); }
+  // 10.89: with a 2x device in the chain its dry aligner keeps running at 100 % too (turned down later, it starts in phase)
+  bool aligning = false;
+  for (int k = 0; k < kSlots && !aligning; k++) { FxDsp* d = AtomicLoad(&s[k].dsp); aligning = d && s[k].active && d->aligns(); }
+  const bool keepDry = cm < 1 || cm0 < 1 || aligning;
+  if (keepDry) { memcpy(dryL, L, n * sizeof(float)); memcpy(dryR, R, n * sizeof(float)); }
   for (int k = 0; k < kSlots; k++) {
     FxSlot& sl = s[k];
     FxDsp* d = AtomicLoad(&sl.dsp);
@@ -1329,6 +1340,14 @@ void FxChain::process(float* L, float* R, int n, double tempo, float* scratch) {
       float pu[kFxParams];
       pvs = FxDspUnits(sl.type, pvs, pu);   // (9.76)
       if (m >= 1 && trim == 1 && m0 >= 1 && trim0 == 1) {
+        if (d->aligns())   // 10.89: keep the dry aligner running (so a Mix turned down later starts in phase)
+          for (int o = 0; o < c0; o += 256) {
+            float tL[256], tR[256];
+            int c = Min(256, c0 - o);
+            memcpy(tL, bL + o, c * sizeof(float));
+            memcpy(tR, bR + o, c * sizeof(float));
+            d->alignDry(tL, tR, c, 0);
+          }
         d->process(bL, bR, c0, pvs, tempo);
       } else {
         // keep the slot's input for its own Mix (reusing the chain's dry buffer would lose it, so use the stack in pieces)
@@ -1337,6 +1356,7 @@ void FxChain::process(float* L, float* R, int n, double tempo, float* scratch) {
           int c = Min(256, c0 - o);
           memcpy(inL, bL + o, c * sizeof(float));
           memcpy(inR, bR + o, c * sizeof(float));
+          if (d->aligns()) d->alignDry(inL, inR, c, 0);   // 10.89: (the dry in phase with a 2x device)
           for (int i = 0; i < c; i++) {   // (9.64: Input glides from last block's)
             float u = (float)(o0 + o + i + 1) / (float)n, tg = trim0 + (trim - trim0) * u;
             bL[o + i] *= tg; bR[o + i] *= tg;
@@ -1351,6 +1371,7 @@ void FxChain::process(float* L, float* R, int n, double tempo, float* scratch) {
     }
     memcpy(sl.xmRun, sl.xm, sizeof(sl.xmRun));
     sl.xmRunOk = true;
+    if (keepDry && d->aligns()) d->alignDry(dryL, dryR, n, 1);   // 10.89: the chain's dry in phase too
     float lv0 = sl.lvRun < 0 ? lv : sl.lvRun;   // ramp Output changes over the block (modulation without zipper noise)
     sl.lvRun = lv;
     if (lv != 1 || lv0 != 1) {

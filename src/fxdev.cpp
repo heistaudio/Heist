@@ -532,12 +532,13 @@ struct FxDrumDyn : FxDsp {
 // 10.89: as designed - first-order shelves (half their gain at 90.1 Hz / 6.37 kHz) around a bell (Q 0.80) run at 2x
 struct FxDjEq : FxDsp {
   Shelf1 lo, hi;
-  Biquad mid;
+  BiquadT<double> mid;   // (double: at twice the rate a low bell's float coefficients drift)
   Os2 os[2];
+  DryAlign dry;
   float k[4] = {-99, -99, -99, -99};
   FxDjEq(double s) { sr = s; }
   void design(const float* p) { design(lo, mid, hi, sr, p); }
-  static void design(Shelf1& lo, Biquad& mid, Shelf1& hi, double sr, const float* p) {
+  static void design(Shelf1& lo, BiquadT<double>& mid, Shelf1& hi, double sr, const float* p) {
     lo.set(sr, 90.1, p[0], false);
     mid.set(9, sr * 2, p[2], 0.80, p[1]);
     hi.set(sr, 6370, p[3], true);
@@ -569,11 +570,13 @@ struct FxDjEq : FxDsp {
   }
   float response(const float* p, float hz) override {
     Shelf1 a, c;
-    Biquad b;
+    BiquadT<double> b;
     design(a, b, c, sr, p);
     return a.mag(sr, hz) * b.mag(sr * 2, hz) * c.mag(sr, hz);
   }
-  void reset() override { lo.clear(); hi.clear(); mid.clear(); os[0].clear(); os[1].clear(); for (float& x : k) x = -99; }   // 10.75: (no glide from the last settings)
+  bool aligns() const override { return true; }
+  void alignDry(float* L, float* R, int n, int which) override { dry.run(L, R, n, which); }
+  void reset() override { lo.clear(); hi.clear(); mid.clear(); os[0].clear(); os[1].clear(); dry.clear(); for (float& x : k) x = -99; }   // 10.75: (no glide from the last settings)
 };
 
 // 10.89: as designed: a one-pole low pass at twice the shown Crossover, the high part = the input minus the

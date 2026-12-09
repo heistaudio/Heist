@@ -96,6 +96,10 @@ struct FxDsp {
   virtual void process(float* L, float* R, int n, const float* p, double tempo) { (void)L; (void)R; (void)n; (void)p; (void)tempo; }
   virtual void reset() {}
   virtual float response(const float* p, float hz) { (void)p; (void)hz; return 1.f; }   // magnitude (for the display)
+  // 10.89: a device that runs at twice the rate shifts its sound's phase a little; the dry signal mixed back with it (the
+  // slot's Mix: which 0, the chain's Mix: which 1) goes through the same shift here, in place, so the blend stays in phase
+  virtual bool aligns() const { return false; }
+  virtual void alignDry(float* L, float* R, int n, int which) { (void)L; (void)R; (void)n; (void)which; }
 };
 FxDsp* FxCreate(int type, double sr);
 const float* FxDspUnits(int type, const float* in, float* out);   // 9.76: the knobs' values in the device's own units

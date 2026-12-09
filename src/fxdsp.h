@@ -15,10 +15,12 @@ static inline double GlideK(double sr) { return 1.0 - exp(-1.0 / (0.02 * sr)); }
 template <class T> static inline void GlideTo(T& cur, T target, T k) { cur = cur < 0 ? target : cur + (target - cur) * k; }
 static inline float TimeCoef(double sr, double ms) { return ms <= 0 ? 1.f : (float)(1.0 - exp(-1.0 / (ms * 0.001 * sr))); }
 
+static inline double Flush(double x) { return fabs(x) < 1e-30 ? 0.0 : x; }
 // RBJ biquad: 0 LP, 1 HP, 2 peak, 3 BP (0 dB peak), 4 low shelf, 5 high shelf, 6 notch, 7 allpass, 8 BP (constant skirt)
-struct Biquad {
-  float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-  float z1[2] = {0, 0}, z2[2] = {0, 0};
+// 10.89: T = the coefficients' and state's type (float as before; double where a low bell is designed at twice the rate)
+template <class T> struct BiquadT {
+  T b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+  T z1[2] = {0, 0}, z2[2] = {0, 0};
   void set(int type, double sr, double f, double q, double gainDb = 0) {
     f = fmin(fmax(f, 10.0), sr * 0.49);
     q = fmax(q, 0.05);
@@ -50,13 +52,13 @@ struct Biquad {
       case 8: B0 = q * al; B1 = 0; B2 = -q * al; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; break;
       default: B0 = al; B1 = 0; B2 = -al; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; break;
     }
-    b0 = (float)(B0 / A0); b1 = (float)(B1 / A0); b2 = (float)(B2 / A0); a1 = (float)(A1 / A0); a2 = (float)(A2 / A0);
+    b0 = (T)(B0 / A0); b1 = (T)(B1 / A0); b2 = (T)(B2 / A0); a1 = (T)(A1 / A0); a2 = (T)(A2 / A0);
   }
-  float run(float x, int ch) {
-    float y = b0 * x + z1[ch];
+  float run(float xf, int ch) {
+    T x = xf, y = b0 * x + z1[ch];
     z1[ch] = Flush(b1 * x - a1 * y + z2[ch]);
     z2[ch] = Flush(b2 * x - a2 * y);
-    return y;
+    return (float)y;
   }
   void resp(double sr, double f, double* re, double* im) const {   // complex response at f
     double w = kTwoPi * f / sr;
@@ -70,6 +72,7 @@ struct Biquad {
   float mag(double sr, double f) const { double r, i; resp(sr, f, &r, &i); return (float)sqrt(r * r + i * i); }
   void clear() { z1[0] = z1[1] = z2[0] = z2[1] = 0; }
 };
+typedef BiquadT<float> Biquad;
 
 // 10.89: 2x oversampling (polyphase IIR half-band: two chains of first-order all-passes; flat to 20 kHz, images ~96 dB down)
 // up(): one input sample -> two at the double rate; down(): two -> one. One per channel.
@@ -90,6 +93,17 @@ struct Os2 {
   void up(float v, float& s0, float& s1) { s0 = uA.run(v); s1 = uB.run(v); }
   float down(float s0, float s1) { return 0.5f * (dA.run(s1) + dB.run(s0)); }
   void clear() { *this = Os2(); }
+};
+// 10.89: the same half-band round trip with nothing between: the phase a 2x device adds, for its dry signal (FxDsp::alignDry)
+struct DryAlign {
+  Os2 os[2][2];   // [which][channel]
+  void run(float* L, float* R, int n, int which) {
+    float* io[2] = {L, R};
+    Os2* o = os[which & 1];
+    for (int c = 0; c < 2; c++)
+      for (int i = 0; i < n; i++) { float a, b; o[c].up(io[c][i], a, b); io[c][i] = o[c].down(a, b); }
+  }
+  void clear() { for (auto& w : os) for (auto& c : w) c.clear(); }
 };
 
 // 10.89: first-order shelf (bilinear): `hz` is where the gain is half its dB (the DJ EQ's shelves)
