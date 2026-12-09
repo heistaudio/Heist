@@ -481,6 +481,7 @@ int FxParamByName(int type, const char* key) {
   if (!strcmp(nk, "input") || !strcmp(nk, "trim")) return 100;
   if (!strcmp(nk, "output") || !strcmp(nk, "level")) return 102;
   if (type == FX_BLOOM && !strcmp(nk, "direction")) return 6;   // (its Rev button: the delay plays backwards)
+  if (type == FX_VARIEQ && !strcmp(nk, "mode")) return 0;        // 10.89: presets save the Vari-EQ's type as "Mode"
   return -1;
 }
 // the second time knob of a delay (Sync off: milliseconds)

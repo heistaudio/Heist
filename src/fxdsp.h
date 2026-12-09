@@ -24,6 +24,11 @@ struct Biquad {
     q = fmax(q, 0.05);
     double w = kTwoPi * f / sr, c = cos(w), s = sin(w), al = s / (2 * q);
     double A = pow(10.0, gainDb / 40), B0, B1, B2, A0, A1, A2;
+    if (type == 9) {   // 10.89: a bell whose width is kept in octaves (the Q's at low frequencies), as the design's EQ bells
+      const double ln2 = 0.6931471805599453, bw = 2 / ln2 * asinh(1 / (2 * q));
+      al = s * sinh(ln2 / 2 * bw * w / s);
+      type = 2;
+    }
     switch (type) {
       case 0: B0 = (1 - c) / 2; B1 = 1 - c; B2 = (1 - c) / 2; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; break;
       case 1: B0 = (1 + c) / 2; B1 = -(1 + c); B2 = (1 + c) / 2; A0 = 1 + al; A1 = -2 * c; A2 = 1 - al; break;
@@ -64,6 +69,46 @@ struct Biquad {
   }
   float mag(double sr, double f) const { double r, i; resp(sr, f, &r, &i); return (float)sqrt(r * r + i * i); }
   void clear() { z1[0] = z1[1] = z2[0] = z2[1] = 0; }
+};
+
+// 10.89: 2x oversampling (polyphase IIR half-band: two chains of first-order all-passes; flat to 20 kHz, images ~96 dB down)
+// up(): one input sample -> two at the double rate; down(): two -> one. One per channel.
+struct Os2 {
+  struct Path {
+    float c[4], x[4] = {}, y[4] = {};
+    float run(float v) {
+      for (int i = 0; i < 4; i++) { float o = (v - y[i]) * c[i] + x[i]; x[i] = v; y[i] = Flush(o); v = y[i]; }
+      return v;
+    }
+  };
+  Path uA, uB, dA, dB;
+  Os2() {
+    static const float k[8] = {0.0436590835f, 0.1606995701f, 0.3182094824f, 0.4823709282f,
+                               0.6311510964f, 0.7566466954f, 0.8614075414f, 0.9542069109f};
+    for (int i = 0; i < 4; i++) { uA.c[i] = dA.c[i] = k[i * 2]; uB.c[i] = dB.c[i] = k[i * 2 + 1]; }
+  }
+  void up(float v, float& s0, float& s1) { s0 = uA.run(v); s1 = uB.run(v); }
+  float down(float s0, float s1) { return 0.5f * (dA.run(s1) + dB.run(s0)); }
+  void clear() { *this = Os2(); }
+};
+
+// 10.89: first-order shelf (bilinear): `hz` is where the gain is half its dB (the DJ EQ's shelves)
+struct Shelf1 {
+  float b0 = 1, b1 = 0, a1 = 0, z[2] = {0, 0};
+  void set(double sr, double hz, double gainDb, bool high) {
+    double g = pow(10.0, gainDb / 20), r = sqrt(g), K = 2 * sr, w = K * tan(0.5 * kTwoPi * fmin(hz, sr * 0.49) / sr);
+    double B1, B0, A1, A0;   // H(s) = (B1 s + B0) / (A1 s + A0)
+    if (high) { B1 = g; B0 = r * w; A1 = 1; A0 = r * w; }
+    else { B1 = 1; B0 = r * w; A1 = 1; A0 = w / r; }
+    double n0 = B1 * K + B0, n1 = B0 - B1 * K, d0 = A1 * K + A0, d1 = A0 - A1 * K;
+    b0 = (float)(n0 / d0); b1 = (float)(n1 / d0); a1 = (float)(d1 / d0);
+  }
+  float run(float x, int ch) { float y = b0 * x + z[ch]; z[ch] = Flush(b1 * x - a1 * y); return y; }
+  float mag(double sr, double f) const {
+    double w = kTwoPi * f / sr, nr = b0 + b1 * cos(w), ni = -b1 * sin(w), dr = 1 + a1 * cos(w), di = -a1 * sin(w);
+    return (float)sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  void clear() { z[0] = z[1] = 0; }
 };
 
 // first-order low / high pass (matched pole)

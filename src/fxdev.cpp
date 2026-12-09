@@ -529,14 +529,23 @@ struct FxDrumDyn : FxDsp {
 };
 
 // ================================================================ EQ
+// 10.89: as designed - first-order shelves (half their gain at 90.1 Hz / 6.37 kHz) around a bell (Q 0.80) run at 2x
 struct FxDjEq : FxDsp {
-  Biquad b[3];
+  Shelf1 lo, hi;
+  Biquad mid;
+  Os2 os[2];
   float k[4] = {-99, -99, -99, -99};
   FxDjEq(double s) { sr = s; }
-  static void design(Biquad* q, double sr, const float* p) {
-    q[0].set(4, sr, 100, 0.7, p[0]);
-    q[1].set(2, sr, p[2], 0.7, p[1]);
-    q[2].set(5, sr, 8000, 0.7, p[3]);
+  void design(const float* p) { design(lo, mid, hi, sr, p); }
+  static void design(Shelf1& lo, Biquad& mid, Shelf1& hi, double sr, const float* p) {
+    lo.set(sr, 90.1, p[0], false);
+    mid.set(9, sr * 2, p[2], 0.80, p[1]);
+    hi.set(sr, 6370, p[3], true);
+  }
+  float run(float x, int c) {
+    float a, b;
+    os[c].up(lo.run(x, c), a, b);
+    return hi.run(os[c].down(mid.run(a, c), mid.run(b, c)), c);
   }
   void process(float* L, float* R, int n, const float* p, double) override {
     // 10.72: knobs that moved glide over the block in 32-sample steps (the gains in dB, the frequency geometrically; a jump clicked)
@@ -550,36 +559,55 @@ struct FxDjEq : FxDsp {
         for (int j = 0; j < 4; j++) q[j] = j == 2 ? k0[2] * powf(p[2] / k0[2], t) : k0[j] + (p[j] - k0[j]) * t;
         if (t >= 1.f) memcpy(q, p, sizeof q);
         memcpy(k, q, sizeof k);
-        design(b, sr, q);
+        design(q);
       }
       for (int i = o; i < o + c; i++) {
-        L[i] = b[2].run(b[1].run(b[0].run(L[i], 0), 0), 0);
-        R[i] = b[2].run(b[1].run(b[0].run(R[i], 1), 1), 1);
+        L[i] = run(L[i], 0);
+        R[i] = run(R[i], 1);
       }
     }
   }
-  float response(const float* p, float hz) override { Biquad q[3]; design(q, sr, p); return q[0].mag(sr, hz) * q[1].mag(sr, hz) * q[2].mag(sr, hz); }
-  void reset() override { for (auto& q : b) q.clear(); for (float& x : k) x = -99; }   // 10.75: (no glide from the last settings)
+  float response(const float* p, float hz) override {
+    Shelf1 a, c;
+    Biquad b;
+    design(a, b, c, sr, p);
+    return a.mag(sr, hz) * b.mag(sr * 2, hz) * c.mag(sr, hz);
+  }
+  void reset() override { lo.clear(); hi.clear(); mid.clear(); os[0].clear(); os[1].clear(); for (float& x : k) x = -99; }   // 10.75: (no glide from the last settings)
 };
 
-struct FxHiLo : FxDsp {   // tilt: complementary shelves at the crossover
-  Biquad lo, hi;
+// 10.89: as designed: a one-pole low pass at twice the shown Crossover, the high part = the input minus the
+// low pass before its step, the two crossfaded at equal power (each x1.414 at its end, both x1 at 50 %)
+struct FxHiLo : FxDsp {
+  float y[2] = {0, 0}, a = 0, gl = 1, gh = 1;
   float k[2] = {-99, -99};
   FxHiLo(double s) { sr = s; }
-  static void design(Biquad& lo, Biquad& hi, double sr, const float* p) {
-    float db = 12.f * Clamp(p[1], -1.f, 1.f);
-    lo.set(4, sr, p[0], 0.5, -db);
-    hi.set(5, sr, p[0], 0.5, db);
+  static void design(double sr, const float* p, float* a, float* gl, float* gh) {
+    *a = (float)(1.0 - exp(-kTwoPi * fmin(2.0 * p[0], sr * 0.49) / sr));
+    float b = (Clamp(p[1], -1.f, 1.f) + 1) * 0.25f * (float)kTwoPi * 0.5f;   // 0 .. pi/2
+    *gl = 1.41421356f * cosf(b);
+    *gh = 1.41421356f * sinf(b);
   }
   void process(float* L, float* R, int n, const float* p, double) override {
-    if (p[0] != k[0] || p[1] != k[1]) { k[0] = p[0]; k[1] = p[1]; design(lo, hi, sr, p); }
-    for (int i = 0; i < n; i++) {
-      L[i] = hi.run(lo.run(L[i], 0), 0);
-      R[i] = hi.run(lo.run(R[i], 1), 1);
-    }
+    if (p[0] != k[0] || p[1] != k[1]) { k[0] = p[0]; k[1] = p[1]; design(sr, p, &a, &gl, &gh); }
+    float* io[2] = {L, R};
+    for (int c = 0; c < 2; c++)
+      for (int i = 0; i < n; i++) {
+        float x = io[c][i], hp = x - y[c];
+        y[c] = Flush(y[c] + a * hp);
+        io[c][i] = gl * y[c] + gh * hp;
+      }
   }
-  float response(const float* p, float hz) override { Biquad a, b; design(a, b, sr, p); return a.mag(sr, hz) * b.mag(sr, hz); }
-  void reset() override { lo.clear(); hi.clear(); }
+  float response(const float* p, float hz) override {
+    float a, gl, gh;
+    design(sr, p, &a, &gl, &gh);
+    double w = kTwoPi * hz / sr, zr = cos(w), zi = -sin(w);   // z^-1
+    // low = a / (1 - (1 - a) z^-1), high = (1 - z^-1) / (1 - (1 - a) z^-1)
+    double dr = 1 - (1 - a) * zr, di = -(1 - a) * zi;
+    double nr = gl * a + gh * (1 - zr), ni = -gh * zi;
+    return (float)sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  void reset() override { y[0] = y[1] = 0; }
 };
 
 struct FxVariEq : FxDsp {
@@ -599,30 +627,35 @@ struct FxVariEq : FxDsp {
   void reset() override { b.clear(); }
 };
 
-struct FxEnhancer : FxDsp {   // harmonics generated from the band above Frequency, filtered again and added
+// 10.89: as designed (linear, the same at any level): the input plus Depth (dB) of its Linkwitz-Riley 4th-order high
+// pass at Frequency - added in phase in Mode I, inverted in Modes II .. IV
+struct FxEnhancer : FxDsp {
   Biquad h1, h2;
-  EnvF env[2];
-  float kF = -1;
-  int kM = -1;
+  float kF = -1, g = 0;
   FxEnhancer(double s) { sr = s; }
   void process(float* L, float* R, int n, const float* p, double) override {
-    static const float atk[4] = {25, 8, 2.5f, 0.4f}, rel[4] = {500, 160, 50, 15};   // Mode I (slowest) .. IV (fastest)
-    if (p[0] != kF) { kF = p[0]; h1.set(1, sr, kF, 0.707); h2.set(1, sr, kF, 0.707); }
-    int m = Clamp((int)lroundf(p[1]), 0, 3);
-    if (m != kM) { kM = m; env[0].set(sr, atk[m], rel[m]); env[1].set(sr, atk[m], rel[m]); }
-    float amt = Clamp(p[2], 0.f, 1.f) * 2.f;
+    if (p[0] != kF) { kF = p[0]; h1.set(1, sr, kF, 0.70710678); h2.set(1, sr, kF, 0.70710678); }
+    float gt = (lroundf(p[1]) == 0 ? 1.f : -1.f) * p[2];
+    float gs = g, gk = (gt - gs) / (float)Max(n, 1);   // (Depth and Mode glide over the block: a jump would click)
     float* io[2] = {L, R};
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+      float gi = gs + gk * (float)(i + 1);
       for (int c = 0; c < 2; c++) {
         float x = io[c][i];
-        float h = h1.run(x, c);
-        float e = env[c].run(h) + 1e-5f;
-        float u = Clamp(h / e, -4.f, 4.f);
-        float harm = e * (0.6f * fabsf(u) + 0.5f * u * u * u / (1 + u * u));   // even + odd products, no straight copy
-        io[c][i] = x + amt * h2.run(harm, c);
+        io[c][i] = x + gi * h2.run(h1.run(x, c), c);
       }
+    }
+    g = gt;
   }
-  void reset() override { h1.clear(); h2.clear(); env[0].e = env[1].e = 0; }
+  float response(const float* p, float hz) override {
+    Biquad a;
+    a.set(1, sr, p[0], 0.70710678);
+    double r, i;
+    a.resp(sr, hz, &r, &i);
+    double hr = r * r - i * i, hi = 2 * r * i, s = (lroundf(p[1]) == 0 ? 1.0 : -1.0) * p[2];   // (the two halves squared)
+    return (float)sqrt((1 + s * hr) * (1 + s * hr) + (s * hi) * (s * hi));
+  }
+  void reset() override { h1.clear(); h2.clear(); g = 0; }
 };
 
 // ================================================================ Filters

@@ -1,6 +1,13 @@
 Heist - changelog
 =================
 
+10.89  (8 December 2026)
+
+- EQ effects reworked to their design curves: Parametric EQ (wider bells, run at twice the sample rate), DJ EQ (gentle
+  shelves at 90 Hz and 6.4 kHz), Vari-EQ (its Q range), Hi-Lo Balance (a smooth low / high crossfade) and Enhancer
+  (a clean high-pass blend instead of added distortion).
+- Imported presets: the Vari-EQ's filter type is now read correctly.
+
 10.88  (6 December 2026)
 
 - Export: the "clipping detected" question is now the system's own Yes / No box (Yes normalizes, No keeps it as it is),

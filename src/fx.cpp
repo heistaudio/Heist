@@ -958,23 +958,30 @@ struct FxLimiterDsp : FxDsp {
   void reset() override { env = 0; }
 };
 
+// 10.89: both bells run at twice the sample rate (Os2), as designed (the top bells widen like that)
 struct FxPeq : FxDsp {
   Biquad lo, hi;
+  Os2 os[2];
   float k[6] = {-1, -1, -1, -1, -1, -1};
   FxPeq(double s) { sr = s; }
   void update(const float* p) {
-    if (p[0] != k[0] || p[1] != k[1] || p[2] != k[2]) { k[0] = p[0]; k[1] = p[1]; k[2] = p[2]; lo.set(2, sr, p[0], p[2], p[1]); }
-    if (p[3] != k[3] || p[4] != k[4] || p[5] != k[5]) { k[3] = p[3]; k[4] = p[4]; k[5] = p[5]; hi.set(2, sr, p[3], p[5], p[4]); }
+    if (p[0] != k[0] || p[1] != k[1] || p[2] != k[2]) { k[0] = p[0]; k[1] = p[1]; k[2] = p[2]; lo.set(9, sr * 2, p[0], p[2], p[1]); }
+    if (p[3] != k[3] || p[4] != k[4] || p[5] != k[5]) { k[3] = p[3]; k[4] = p[4]; k[5] = p[5]; hi.set(9, sr * 2, p[3], p[5], p[4]); }
   }
   void process(float* L, float* R, int n, const float* p, double) override {
     update(p);
-    for (int i = 0; i < n; i++) {
-      L[i] = hi.run(lo.run(L[i], 0), 0);
-      R[i] = hi.run(lo.run(R[i], 1), 1);
-    }
+    float* io[2] = {L, R};
+    for (int c = 0; c < 2; c++)
+      for (int i = 0; i < n; i++) {
+        float a, b;
+        os[c].up(io[c][i], a, b);
+        a = hi.run(lo.run(a, c), c);
+        b = hi.run(lo.run(b, c), c);
+        io[c][i] = os[c].down(a, b);
+      }
   }
-  float response(const float* p, float hz) override { update(p); return lo.mag(sr, hz) * hi.mag(sr, hz); }
-  void reset() override { lo.clear(); hi.clear(); }
+  float response(const float* p, float hz) override { update(p); return lo.mag(sr * 2, hz) * hi.mag(sr * 2, hz); }
+  void reset() override { lo.clear(); hi.clear(); os[0].clear(); os[1].clear(); }
 };
 
 // 8-line feedback delay network with input diffusion
@@ -1224,6 +1231,14 @@ float FxEnhancerDepthFromOld(float v) {   // (Depth was 0 .. 100 %: the dB that 
   const FxParamDef& d = FxInfo(FX_ENHANCER).p[2];
   return v > 1e-5f ? d.mx + 20.f * log10f(Min(v, 1.f)) : d.mn;
 }
+// 10.89: the design's Q at five knob positions (0, 1/4, 1/2, 3/4, 1), in between geometrically
+static const float kQPeq[5] = {1.72f, 1.17f, 0.80f, 0.55f, 0.39f};
+static const float kQVariBell[5] = {0.50f, 1.37f, 2.19f, 2.96f, 3.68f};
+static float MeasuredQ(const float* q, float t) {
+  t = Clamp(t, 0.f, 1.f) * 4;
+  int i = Min((int)t, 3);
+  return q[i] * powf(q[i + 1] / q[i], t - i);
+}
 const float* FxDspUnits(int type, const float* in, float* out) {
   // a gain knob at its -oo end reaches the devices as -1000 dB (they test for <= -199 dB: silent)
   bool copied = false;
@@ -1239,9 +1254,16 @@ const float* FxDspUnits(int type, const float* in, float* out) {
     case FX_FGRANDAD: copy(); out[2] = in[2] / 1.2f; return out;
     case FX_MODFILTER: copy(); out[0] = Clamp(StHz(in[0]), 6.875f, 28160.f); out[1] = in[1] / 1.2f; return out;
     case FX_PHASER: copy(); out[5] = in[5] * 0.4f; return out;   // (Resonance 0 .. 1 on the device's 0 .. 0.4)
-    case FX_VARIEQ: copy(); out[3] = in[3] * 0.5f; return out;   // (the design's Q 1.414 is the filters' 0.707)
-    case FX_ENHANCER:   // (Depth in dB, as designed: the harmonics' level under its top, on the device's 0 .. 100 %)
-      copy(); out[2] = Clamp(DbG(in[2] - FxInfo(FX_ENHANCER).p[2].mx), 0.f, 1.f); return out;
+    case FX_PEQ:   // 10.89: the design's bell Q, from the knob's position (1.72 at the left .. 0.39 at the right)
+      copy(); out[2] = MeasuredQ(kQPeq, FxToNorm(fd.p[2], in[2])); out[5] = MeasuredQ(kQPeq, FxToNorm(fd.p[5], in[5])); return out;
+    case FX_VARIEQ: {   // 10.89: Q as measured: 0.5 + 3.46 x the knob (the bell a little lower at the top)
+      copy();
+      float t = Clamp(FxToNorm(fd.p[3], in[3]), 0.f, 1.f);
+      out[3] = lroundf(in[0]) == 0 ? MeasuredQ(kQVariBell, t) : 0.5f + 3.46f * t;
+      return out;
+    }
+    case FX_ENHANCER:   // 10.89: Depth in dB is the gain of the added high pass (as designed)
+      copy(); out[2] = DbG(in[2]); return out;
     case FX_HILO: copy(); out[1] = Clamp(in[1], 0.f, 1.f) * 2 - 1; return out;   // (Balance 0 .. 100 %, 50 % level)
     case FX_DRUMDYN: copy(); out[0] = Clamp(in[0], 0.f, 1.f) * 2 - 1; out[1] = Clamp(in[1], 0.f, 1.f) * 2 - 1; return out;
     case FX_COMB: copy(); out[1] = Clamp(StHz(in[1]), 5.f, 20000.f); return out;
