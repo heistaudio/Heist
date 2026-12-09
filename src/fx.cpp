@@ -623,43 +623,46 @@ struct FxGain : FxDsp {
   void reset() override { g = -1; }   // 10.75: (an export starts at the knob's gain, not where the last glide was)
 };
 
+// 10.91: the Delay as designed (measured): one line per side; what goes in = Low cut / Hi cut (one-pole each: the high
+// pass is x - low pass) of the input plus the repeat, fed back through a soft limit (tanh(0.75 r) / 0.75: quiet repeats come
+// back at 0.987 x the knob travel (0..1), loud ones a little lower); the output is the line at the delay time.
+// Swing makes one side's repeats come earlier by |Swing| x half the time (left below the middle, right above).
 struct FxDelay : FxDsp {
   DelayLine dl[2];
-  Biquad lo, hi;
+  OnePole lo, hi;
   float fLo = -1, fHi = -1;
   // 10.72: a new delay time crossfades from the old read points to the new ones over 20 ms (a jump clicked; a glide
   // sped the line up into a chirp when Time stepped through its note values)
   double Tcur = -1, Tnew = 0;
   float swCur = 0, swNew = 0;
   int xf = 0;
-  FxDelay(double s) { sr = s; dl[0].init((int)(s * 8.4)); dl[1].init((int)(s * 8.4)); }   // (9.76: up to 4 s, read at 2T)
+  FxDelay(double s) { sr = s; dl[0].init((int)(s * 4.2)); dl[1].init((int)(s * 4.2)); }   // (up to 4 s)
   void process(float* L, float* R, int n, const float* p, double tempo) override {
+    // p[0] = note index (Sync on), p[6] = ms (Sync off), p[2] = Feedback as shown (0..0.99, the knob x 0.99)
     double T = p[1] > 0.5f ? kFxNoteBeats[Clamp((int)lroundf(p[0]), 0, kFxNotes - 1)] * 60.0 / Max(20.0, tempo) * sr : p[6] * 0.001 * sr;
-    T = Clamp(T, 2.0, sr * 4.0);
-    // 9.76 Swing (-100 .. +100 %, as designed): one side's repeats come later - right above the middle, left below;
-    // at the ends they fall halfway between the other side's (a ping-pong feel), a little makes it wide
+    T = nearbyint(Clamp(T, 2.0, sr * 4.0));   // (whole samples, as designed: a repeat stays one clean copy)
     float sw = Clamp(p[4], -1.f, 1.f);
-    if (p[3] != fLo) { fLo = p[3]; lo.set(1, sr, fLo, 0.707); }
-    if (p[5] != fHi) { fHi = p[5]; hi.set(0, sr, fHi, 0.707); }
-    float fb = Clamp(p[2], 0.f, 0.99f), f2 = fb * fb;
+    if (p[3] != fLo) { fLo = p[3]; lo.set(sr, fLo); }
+    if (p[5] != fHi) { fHi = p[5]; hi.set(sr, fHi); }
+    float g = Clamp(p[2], 0.f, 0.99f) * (0.987f / 0.99f);   // (small signals: 0.987 x the knob travel 0..1; at the top g = 0.987)
+    const float SK = 0.75f;
     float* io[2] = {L, R};
     const int xfLen = Max(1, (int)(0.02 * sr));
     if (Tcur < 0) { Tcur = T; swCur = sw; }
     for (int i = 0; i < n; i++) {
       if (xf == 0 && (fabs(T - Tcur) > 0.5 || sw != swCur)) { Tnew = T; swNew = sw; xf = xfLen; }
-      const float a = xf > 0 ? 1.f - (float)xf / xfLen : 0.f;
+      const float a = xf > 0 ? (xfLen > 1 ? 1.f - (float)(xf - 1) / (xfLen - 1) : 1.f) : 0.f;   // (0 .. 1 exactly)
       for (int c = 0; c < 2; c++) {
-        // this side's tap: one side's repeats come later with Swing (see above)
-        auto tapAt = [&](double t, float s) { return t * (1 + 0.5 * Max(0.f, c ? s : -s)); };
-        float back = dl[c].at(2 * Tcur), out = dl[c].at(tapAt(Tcur, swCur));
+        auto tapAt = [&](double t, float s) { return Max(1.0, nearbyint(t * (1 - 0.5 * Max(0.f, c ? s : -s)))); };
+        float back = dl[c].at(Tcur), out = dl[c].at(tapAt(Tcur, swCur));
         if (xf > 0) {
-          back += a * (dl[c].at(2 * Tnew) - back);
+          back += a * (dl[c].at(Tnew) - back);
           out += a * (dl[c].at(tapAt(Tnew, swNew)) - out);
         }
-        float x = io[c][i];
-        float fx = hi.run(lo.run(back, c), c);
-        dl[c].push(Flush(x + f2 * fx));
-        io[c][i] = out + fb * back;
+        float v = hi.lp(io[c][i] + g * tanhf(SK * back) / SK, c);
+        v -= lo.lp(v, c);
+        dl[c].push(Flush(v));
+        io[c][i] = out;
       }
       if (xf > 0 && --xf == 0) { Tcur = Tnew; swCur = swNew; }
     }
