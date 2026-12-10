@@ -451,6 +451,7 @@ void ConvertLayer(const XN& L, PadParams& p, Ctx& c, Str* path) {
 int FxByName(const char* t) {
   int k = FxTypeByName(t);
   if (k > 0) return k;
+  if (!strcmp(t, "Classic Guru Filter")) return FX_FMORPH;   // 10.95: the Morph Filter's name in presets
   const char* sp = strrchr(t, ' ');
   const char* last = sp ? sp + 1 : t;
   // the reverbs carry a maker's name first: "<maker> Hall" ... and "<maker> Reverb"
@@ -487,6 +488,8 @@ int FxParamByName(int type, const char* key) {
   if (type == FX_COMB && !strcmp(nk, "mode")) return 3;          // 10.90: and the Comb Filter's Direction (1 = negative)
   if (type == FX_DISTORTION && !strcmp(nk, "mode")) return 3;    // 10.93: and the Distortion's Type
   if (type == FX_RINGMOD && !strcmp(nk, "type")) return 0;      // 10.94: and the Ring Mod's waveform as "Type"
+  if ((type == FX_F303 || type == FX_FHOOVER || type == FX_FGRANDAD || type == FX_FFATTY || type == FX_FGENIUS || type == FX_FJAPAN) && !strcmp(nk, "mode"))
+    return 0;   // 10.95: the vintage filters' type is saved as "Mode"
   return -1;
 }
 // the second time knob of a delay (Sync off: milliseconds)

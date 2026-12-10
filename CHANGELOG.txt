@@ -1,6 +1,18 @@
 Heist - changelog
 =================
 
+10.95  (10 December 2026)
+
+- The vintage filters rebuilt as designed: Three Oh! Three, Hoover, Grandad, Child Genius and Japan are 4-stage ladders
+  with each Mode's mix of the stages, the design's cutoff curve near the top, resonance, Drive and its curve into the
+  filter, and self-oscillation at the design's level (Grandad's pitch sinks a little as it oscillates; Child Genius stays
+  quiet on its lowest notes).
+- Little Fatty rebuilt as designed: a 2-pole state variable filter with its own Drive curve, high / band / notch outputs
+  and its resonance held near full scale.
+- Morph Filter rebuilt as designed: Cutoff, Resonance and Mode as designed (Mode blends low pass, band pass and high pass
+  smoothly), its output held at full scale.
+- Imported presets: the Morph Filter and the vintage filters' Mode are read.
+
 10.94  (10 December 2026)
 
 - Imported presets: a menu value saved just under a step (e.g. 5/6 as 0.83333331) now picks the right item.

@@ -1291,9 +1291,18 @@ const float* FxDspUnits(int type, const float* in, float* out) {
   if (copied) in = out;
   switch (type) {
     case FX_RINGMOD: copy(); out[1] = StHz(in[1]); return out;
-    case FX_F303: case FX_FHOOVER: case FX_FFATTY: case FX_FGENIUS: case FX_FJAPAN:   // (Rez: the design's 0 .. 1.2 - 1.3 for Japan)
-      copy(); out[1] = Clamp(StHz(in[1]), 6.875f, 28160.f); out[2] = in[2] / (type == FX_FJAPAN ? 1.3f : 1.2f); return out;
-    case FX_FGRANDAD: copy(); out[2] = in[2] / 1.2f; return out;
+    case FX_F303: case FX_FHOOVER: case FX_FFATTY: case FX_FGENIUS: case FX_FJAPAN: case FX_FGRANDAD: {
+      // (Rez: the design's 0 .. 1.2 - 1.3 for Japan; 10.95: Drive as a gain, from the knob's position as designed)
+      copy();
+      if (type != FX_FGRANDAD) out[1] = Clamp(StHz(in[1]), 6.875f, 28160.f);
+      out[2] = in[2] / (type == FX_FJAPAN ? 1.3f : 1.2f);
+      float d = Clamp(FxToNorm(fd.p[3], in[3]), 0.f, 1.f);
+      out[3] = type == FX_F303 ? 27.135f * d * d * d
+             : type == FX_FGRANDAD || type == FX_FJAPAN ? 0.0168f * (expf(6.877f * d) - 1)
+             : type == FX_FGENIUS ? 3.9094f * powf(d + 0.2884f, 2.848f)
+             : type == FX_FFATTY ? 3.517f * powf(d + 0.3306f, 2.987f) : 3.4507f * powf(d + 0.3325f, 2.996f);
+      return out;
+    }
     case FX_MODFILTER: copy(); out[0] = Clamp(StHz(in[0]), 6.875f, 28160.f); out[1] = in[1] / 1.2f; return out;
     case FX_PHASER: copy(); out[5] = in[5] * 0.4f; return out;   // (Resonance 0 .. 1 on the device's 0 .. 0.4)
     case FX_PEQ:   // 10.89: the design's bell Q, from the knob's position (1.72 at the left .. 0.39 at the right)
@@ -1311,7 +1320,7 @@ const float* FxDspUnits(int type, const float* in, float* out) {
     case FX_COMB: copy(); out[1] = Clamp(StHz(in[1]), 5.f, 28160.f); return out;
     case FX_FREQSHIFT: copy(); out[0] = 440.f * (powf(2.f, in[0] / 12.f) - 1.f); out[1] = DbG(in[1]); return out;
     case FX_SHAPEDIST: return in;   // (9.78: the device takes Drive, Post Freq and Restore as 0 .. 1, as designed knobs)
-    case FX_FMORPH: copy(); out[0] = 20.f * powf(1000.f, Clamp(in[0], 0.f, 1.f)); return out;
+    case FX_FMORPH: copy(); out[0] = 27.5f * powf(1000.f, Clamp(in[0], 0.f, 1.f)); return out;   // (10.95: as measured)
     case FX_GATE: copy(); out[4] = in[4] > 0.5f ? 6.f : 0.f; return out;
     case FX_PHASEMOD: copy(); out[1] = Clamp(in[1] - 1, 0.f, 3.f); return out;   // (Stack 1 .. 4, smooth)
     default: return in;

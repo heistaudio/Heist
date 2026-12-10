@@ -690,7 +690,6 @@ struct FxEnhancer : FxDsp {
 };
 
 // ================================================================ Filters
-static inline float SvfK(float res) { return 2.f - 1.95f * Clamp(res, 0.f, 1.f); }
 
 // 10.90: the Modulated Filter as designed (measured): a 1x two-integrator SVF (Svf2), q = 2 (1 - sqrt(1.2 Resonance))
 // (below 0 past 0.833: it rings on, held by a soft clip on the band state); f and q from the cutoff (w = 2 pi fc / sr)
@@ -823,165 +822,222 @@ struct FxComb : FxDsp {
   }
 };
 
-// the vintage filters: a 4-stage non-linear ladder whose taps are mixed into each Mode's response, plus extra poles after it
+// the vintage filters (10.95, as designed): a 4-stage ladder at the host rate - each stage y = p y + (1 - p) / (1 + c) (u + c u[n-1]),
+// c = 0.348 - with one sample of delay in the resonance loop and a limiter on it; each Mode mixes the input and the four stage
+// outputs. Before the ladder: Drive (gain), a shaper of each circuit's own and a low cut. Little Fatty is a state variable filter.
+static const float kVinTapsA[24][5] = {   // Three Oh! Three, Hoover, Child Genius (stages that invert: sign per stage below)
+  {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 1, 0}, {0, 0, 0, 0, 1}, {0, 1, 1, 0, 0}, {0, 0, 1, 2, 1}, {1, 1, 0, 0, 0}, {1, 2, 1, 0, 0},
+  {1, 3, 3, 1, 0}, {1, 4, 6, 4, 1}, {0, 1, 2, 1, 0}, {0, 1, 3, 3, 1}, {1, 2, 2, 0, 0}, {0, 1, 2, 2, 0}, {0, 0, 1, 2, 2},
+  {1, 2.94f, 3.9f, 1.89f, 0}, {0, 1, 3, 4, 2}, {1, 2.95f, 5.9f, 3.86f, 0}, {0, 1, 3, 6, 4}, {0, 3.97f, 7.85f, 4.81f, 0},
+  {0, 0, 4, 8, 5}, {1, 2.96f, 6.9f, 4.84f, 0}, {0, 1, 3, 7, 5}, {1, 1.97f, 3.9f, 3.84f, 0}};
+static const float kVinTapsB[22][5] = {   // Grandad, Japan
+  {0, 0, 1, 0, 0}, {0, 0, 0, 0, 1}, {0, -1, 1, 0, 0}, {0, 0, 2, -4, 2}, {1, -2, 1, 0, 0}, {1, -4, 6, -4, 1}, {1, 0, 0.1f, -0.15f, 0.1f},
+  {1, -2.04f, 3.1f, -2.13f, 1.08f}, {1, -2.04f, 1.33f, -0.08f, 0.04f}, {0, 0, 4.09f, -8.17f, 5.1f}, {0, -2.04f, 6.11f, -6.62f, 2.55f},
+  {0.25f, -0.51f, 1.29f, -0.04f, 0.045f}, {1, -4.03f, 10.09f, -12.11f, 5.05f}, {0, -0.51f, 1.53f, -3.57f, 2.55f},
+  {1, -4.07f, 10.44f, -12.74f, 6.37f}, {1, -2.04f, 2.1f, -0.1f, 0.07f}, {1, -4.06f, 8.12f, -8.12f, 4.07f}, {0, 0, 1.02f, -2.04f, 2.04f},
+  {1, -4.03f, 7.06f, -6.05f, 2.02f}, {0, -2.04f, 6.11f, -8.15f, 4.08f}, {0.254f, -1.017f, 2.8f, -3.567f, 2.55f},
+  {1, -4.066f, 7.374f, -6.615f, 2.545f}};
+static const float kVinR[10] = {0, 0.2f, 0.4f, 0.6f, 0.7f, 0.8f, 0.85f, 0.9f, 0.95f, 1};
+struct VinCfg {
+  bool tapsB, invert, comp, servo;
+  float k[10];                              // feedback at kVinR
+  float fh1, bias, lp, ln, nn, fh2;         // shaper: low cut (or servo), bias, limits (+ / -), knee, low cut after
+  float lf, nf, fbHp;                       // the resonance loop's limiter (and its low cut)
+};
+static const VinCfg kVinCfg[6] = {
+  {false, true, false, false, {0, 0.92f, 1.89f, 2.83f, 3.354f, 3.828f, 4.06f, 4.16f, 4.27f, 4.3f},
+   0, 0.00188f, 0.50229f, 0.50134f, 3.49121f, 19.87834f, 0.23812f, 1.82373f, 0},                                 // Three Oh! Three
+  {false, true, true, true, {0, 0.94f, 1.9f, 2.87f, 3.336f, 3.818f, 4.06f, 4.16f, 4.27f, 4.3f},
+   14.27406f, 0.32139f, 8.48401f, 5.79568f, 1.34808f, 6.09875f, 2.7408f, 1.7594f, 0},                           // Hoover
+  {true, false, true, false, {0, 0.93f, 1.88f, 2.866f, 3.26f, 3.54f, 4.06f, 4.16f, 4.27f, 4.3f},
+   12.8903f, 0.31391f, 2.8735f, 2.7561f, 1.98746f, 6.51197f, 1.1898f, 2.0858f, 0},                              // Grandad
+  {false, false, false, false, {}, 0, 0, 1, 1, 2, 10, 1, 2, 0},                                                    // (Little Fatty: its own)
+  {false, true, false, true, {0, 0.75f, 1.62f, 2.841f, 3.35f, 3.774f, 4.158f, 4.32f, 4.428f, 4.536f},
+   19.40629f, 0.17458f, 1.68965f, 1.648f, 2.15687f, 0.57853f, 0.65f, 1.6f, 20},                            // Child Genius
+  {true, false, false, false, {0, 1.02f, 2.04f, 3.109f, 3.638f, 4.08f, 4.335f, 4.59f, 4.845f, 5.1f},
+   18.70757f, -3.f, 7.44755f, 28.25903f, 1.92218f, 1.41236f, 0.1247f, 16.4728f, 0}};                             // Japan
+// Little Fatty's shaper (Drive x -8 .. 8 in 1/8 steps; straight on past the ends)
+static const float kFattyCurve[129] = {
+  -1.5801f, -1.5784f, -1.5764f, -1.5741f, -1.5717f, -1.5693f, -1.5668f, -1.5643f, -1.5616f, -1.559f, -1.5562f, -1.5534f, -1.5505f,
+  -1.5475f, -1.5445f, -1.5414f, -1.5382f, -1.5349f, -1.5315f, -1.5279f, -1.5244f, -1.5207f, -1.5169f, -1.5129f, -1.5088f, -1.5046f,
+  -1.5003f, -1.4957f, -1.491f, -1.486f, -1.481f, -1.4757f, -1.4701f, -1.4643f, -1.4583f, -1.452f, -1.4453f, -1.4383f, -1.4309f,
+  -1.4233f, -1.4152f, -1.4063f, -1.3963f, -1.3873f, -1.3769f, -1.3657f, -1.3536f, -1.3401f, -1.3247f, -1.3064f, -1.2841f, -1.2561f,
+  -1.2197f, -1.1722f, -1.1107f, -1.0344f, -0.9382f, -0.8383f, -0.7274f, -0.6098f, -0.4892f, -0.3669f, -0.2440f, -0.1215f, 0,
+  0.1215f, 0.2407f, 0.3595f, 0.4759f, 0.5891f, 0.6967f, 0.7959f, 0.8827f, 0.9633f, 1.0244f, 1.0728f, 1.1108f, 1.14f, 1.1634f,
+  1.1827f, 1.1991f, 1.2135f, 1.2262f, 1.2379f, 1.2486f, 1.2582f, 1.2669f, 1.276f, 1.2841f, 1.2916f, 1.2986f, 1.3051f, 1.3114f,
+  1.3174f, 1.323f, 1.3283f, 1.3334f, 1.3384f, 1.343f, 1.3476f, 1.3518f, 1.356f, 1.36f, 1.3639f, 1.3675f, 1.3711f, 1.3746f, 1.378f,
+  1.3812f, 1.3843f, 1.3874f, 1.3904f, 1.3933f, 1.3961f, 1.3988f, 1.4014f, 1.404f, 1.4065f, 1.409f, 1.4114f, 1.4138f, 1.416f,
+  1.4183f, 1.4204f, 1.4225f, 1.4246f, 1.4266f, 1.4285f, 1.4299f};
+static float FattyShape(float u) {
+  float t = (u + 8) * 8;
+  if (t <= 0) return kFattyCurve[0] + (u + 8) * 0.0136f;
+  if (t >= 128) return kFattyCurve[128] + (u - 8) * 0.0112f;
+  int i = (int)t;
+  float f = t - i;
+  return kFattyCurve[i] + f * (kFattyCurve[i + 1] - kFattyCurve[i]);
+}
+// Little Fatty's resonance (q at 0 .. 1) and its outputs: high pass = A (x - low) - A e band, band pass = high pass - (x - low),
+// notch = high pass + low - A and e by frequency and resonance (measured at f = 0.018, 0.095, 0.329 and Rez 0, 0.6)
+static const float kFatR[11] = {0, 0.2f, 0.3f, 0.4f, 0.6f, 0.7f, 0.8f, 0.85f, 0.9f, 0.95f, 1};
+static const float kFatQ[11] = {2.f, 0.948f, 0.7415f, 0.566f, 0.277f, 0.153f, 0.043f, -0.072f, -0.13f, -0.15f, -0.177f};
+static const float kFatF[3] = {0.018f, 0.095f, 0.329f};
+static const float kFatQF[4] = {1.155f, 1, 0.866f, 0.597f};   // (q against the frequency at f = 0.018, 0.095, 0.329, 0.496)
+static const float kFatF4[4] = {0.018f, 0.095f, 0.329f, 0.4963f};
+static const float kFatA[2][3] = {{1.011f, 1.098f, 1.47f}, {1.01f, 1.081f, 1.22f}};
+static const float kFatE[2][3] = {{0.995f, 0.995f, 0.992f}, {0.998f, 0.853f, 0.63f}};
+static float VinInterp(const float* xs, const float* ys, int n, float x) {
+  if (x <= xs[0]) return ys[0];
+  for (int i = 0; i < n - 1; i++)
+    if (x <= xs[i + 1]) return ys[i] + (x - xs[i]) / (xs[i + 1] - xs[i]) * (ys[i + 1] - ys[i]);
+  return ys[n - 1];
+}
+// the cutoff (as designed: tan of pi fc / rate, bent lower from about a fifth of the rate and held at 0.885)
+static const float kVinX[11] = {0, 0.2f, 0.3439f, 0.3801f, 0.464f, 0.5554f, 0.5761f, 0.626f, 0.7058f, 0.7394f, 0.783f};
+static const float kVinT[11] = {0, 0.2027f, 0.3574f, 0.3976f, 0.4941f, 0.6031f, 0.6278f, 0.6899f, 0.7895f, 0.8312f, 0.885f};
 struct FxVintage : FxDsp {
-  int model, modeNow = -1;
-  float loopC[5] = {0, 0, 0, 0, 1}, postC[5] = {1, 0, 0, 0, 0};
-  int postN = 0;
-  float postRatio = 1;
-  float st[2][4] = {}, ps[2][4] = {}, fbz[2] = {0, 0}, xin[2] = {0, 0};
-  float kmax = 4, fbHp = 0;
-  FxVintage(double s, int t) {
-    sr = s;
+  int model, ci;
+  float s[2][4] = {}, u1[2][4] = {}, z1[2] = {}, x1[2] = {}, h1[2] = {}, w1[2] = {}, o1[2] = {}, fbz[2] = {}, fbx[2] = {};
+  float lo[2] = {}, bd[2] = {};
+  FxVintage(double sr_, int t) {
+    sr = sr_;
     model = t;
-    switch (t) {   // the circuits' characters
-      case FX_F303: kmax = 3.3f; fbHp = 110; break;
-      case FX_FHOOVER: kmax = 4.4f; break;
-      case FX_FGRANDAD: kmax = 4.1f; break;
-      case FX_FFATTY: kmax = 4.25f; break;
-      case FX_FGENIUS: kmax = 3.85f; break;
-      default: kmax = 4.6f; break;   // Japan
-    }
+    ci = t == FX_F303 ? 0 : t == FX_FHOOVER ? 1 : t == FX_FGRANDAD ? 2 : t == FX_FFATTY ? 3 : t == FX_FGENIUS ? 4 : 5;
   }
-  // polynomials in G = 1 / (1 + s) (one ladder stage): L / N = G, H = 1 - G, A = 2G - 1, P2 = 2(G - G^2)
-  static int Mul(float* a, int na, const float* b, int nb) {
-    float r[9] = {};
-    for (int i = 0; i <= na; i++)
-      for (int j = 0; j <= nb; j++) if (i + j < 9) r[i + j] += a[i] * b[j];
-    int n = Min(na + nb, 8);
-    for (int i = 0; i <= n; i++) a[i] = r[i];
-    return n;
-  }
-  void setMode(int m) {
-    modeNow = m;
-    const char* s = FxInfo(model).p[0].items;
-    for (int i = 0; i < m && s && *s; i++) { const char* bar = strchr(s, '|'); s = bar ? bar + 1 : s + strlen(s); }
-    char name[32];
-    int len = 0;
-    while (s && s[len] && s[len] != '|' && len < 31) { name[len] = s[len]; len++; }
-    name[len] = 0;
-    // 9.75 (the design's mode names): B = band pass (as P); a few named modes are spelled as poles here
-    bool notch = !strcmp(name, "Notch");
-    if (!strcmp(name, "Low Pass")) strcpy(name, "N4");
-    else if (!strcmp(name, "High Pass")) strcpy(name, "H4");
-    else if (!strcmp(name, "Band Pass")) strcpy(name, "P4");
-    else if (notch) name[0] = 0;
-    bool sep = strstr(name, "SEP") != nullptr;
-    float lp[9] = {1}, pp[9] = {1};
-    int ln = 0, pn = 0;
-    if (notch) { lp[0] = 1; lp[1] = -2; lp[2] = 2; ln = 2; }   // 1 - 2G + 2G^2 (the ladder's notch mix)
-    bool hasH = false;
-    postRatio = 1;
-    for (char* t = name; *t;) {
-      while (*t == '+' || *t == ' ') t++;
-      char L = *t;
-      if (L == 'S' || L == 'T' || !L) break;
-      if (L == 'B') L = 'P';
-      t++;
-      int pow1 = 1;
-      if (*t >= '1' && *t <= '9') pow1 = *t++ - '0';
-      char variant = 0;
-      if (*t == 'A' || *t == 'B') variant = *t++;
-      float f[3] = {0, 1, 0};
-      int fn = 1, reps = pow1;
-      if (L == 'H') { f[0] = 1; f[1] = -1; hasH = true; }
-      else if (L == 'A') { f[0] = -1; f[1] = 2; }
-      else if (L == 'P') { f[0] = 0; f[1] = 2; f[2] = -2; fn = 2; reps = Max(1, pow1 / 2); }
-      for (int r = 0; r < reps; r++) {
-        bool inLoop = (L == 'N' || !sep) && !variant && ln + fn <= 4;
-        if (inLoop) ln = Mul(lp, ln, f, fn);
-        else if (pn + fn <= 4) {
-          pn = Mul(pp, pn, f, fn);
-          if (variant) postRatio = variant == 'A' ? 0.5f : 2.f;
-        }
-      }
-    }
-    if (sep) postRatio = hasH ? 0.5f : 2.f;
-    for (int i = 0; i < 5; i++) { loopC[i] = i <= ln ? lp[i] : 0.f; postC[i] = i <= pn ? pp[i] : 0.f; }
-    postN = pn;
-  }
-  float nl(float x) const {
-    switch (model) {
-      case FX_F303: return x > 0 ? tanhf(x) : tanhf(x * 0.85f) / 0.85f;
-      case FX_FFATTY: return x / (1 + fabsf(x));
-      default: return tanhf(x);
-    }
+  static float Shape(float u, float lp, float ln, float nn) {
+    float l = u >= 0 ? lp : ln, r = fabsf(u) / l;
+    if (r <= 1) return u / powf(1 + powf(r, nn), 1 / nn);
+    return (u >= 0 ? l : -l) / powf(1 + powf(1 / r, nn), 1 / nn);   // (the same curve, written so a big input cannot overflow)
   }
   void process(float* L, float* R, int n, const float* p, double) override {
+    const VinCfg& c = kVinCfg[ci];
     int m = (int)lroundf(p[0]);
-    if (m != modeNow) setMode(m);
-    double fc = Clamp((double)p[1], 20.0, 18000.0);
-    double sr2 = sr * 2;   // twice oversampled
-    float g = (float)(1.0 - exp(-kTwoPi * Min(fc, sr2 * 0.24) / sr2));
-    float gp = (float)(1.0 - exp(-kTwoPi * Min(fc * postRatio, sr2 * 0.24) / sr2));
-    float hpA = fbHp > 0 ? (float)(1.0 - exp(-kTwoPi * fbHp / sr2)) : 0.f;
-    float k = kmax * Clamp(p[2], 0.f, 1.f);
-    float drv = p[3] <= -199.f ? 0.f : DbG(p[3]);
-    float outG = 1.f / Max(drv, 0.25f);
+    float rez = Clamp(p[2], 0.f, 1.f), drv = Max(p[3], 0.f);
+    float* io[2] = {L, R};
+    if (model == FX_FFATTY) {
+      m = Clamp(m, 0, 3);
+      float f = (float)Min(2 * sin(kPi * Min((double)p[1], sr * 0.25) / sr), 1.0);
+      float lf = Clamp(f, kFatF[0], kFatF[2]);
+      float q = VinInterp(kFatR, kFatQ, 11, rez) * (1 + Min(rez / 0.2f, 1.f) * (VinInterp(kFatF4, kFatQF, 4, f) - 1));
+      q = Min(q, 2 - f);
+      float w = Min(rez / 0.6f, 1.f);
+      float A = (1 - w) * VinInterp(kFatF, kFatA[0], 3, lf) + w * VinInterp(kFatF, kFatA[1], 3, lf);
+      float E = (1 - w) * VinInterp(kFatF, kFatE[0], 3, lf) + w * VinInterp(kFatF, kFatE[1], 3, lf);
+      float a2 = (float)exp(-kTwoPi * 10.0 / sr);
+      for (int i = 0; i < n; i++)
+        for (int ch = 0; ch < 2; ch++) {
+          float v = FattyShape(io[ch][i] * drv);
+          float h = (1 + a2) * 0.5f * (v - w1[ch]) + a2 * o1[ch];
+          w1[ch] = v; o1[ch] = Flush(h);
+          // (the band state has a hard-kneed limit near 1.2: linear below, self-oscillation settles near 1.1)
+          float l = lo[ch] + f * bd[ch];
+          float hi = h - l - q * bd[ch];
+          float b = Shape(bd[ch] + f * hi, 1.2f, 1.2f, 12);
+          lo[ch] = Flush(l); bd[ch] = Flush(b);
+          float hp = A * (h - l) - A * E * b, y;
+          switch (m) {
+            case 0: y = 0.992f * l; break;
+            case 1: y = hp; break;
+            case 2: y = hp - (h - l); break;
+            default: y = hp + l; break;
+          }
+          io[ch][i] = y;
+        }
+      return;
+    }
+    float x = (float)(kPi * Max((double)p[1], 1.0) / sr);
+    if (model == FX_FGRANDAD) {   // (its pitch sinks a little as the resonance rises into self-oscillation)
+      static const float kGrR[5] = {0.8f, 0.85f, 0.9f, 0.95f, 1}, kGrS[5] = {1, 0.991f, 0.978f, 0.97f, 0.964f};
+      x *= VinInterp(kGrR, kGrS, 5, rez);
+    }
+    float t = x >= kVinX[10] ? kVinT[10] : VinInterp(kVinX, kVinT, 11, x);
+    if (x < 0.2f) t = tanf(x);
+    float pp = (1 - t) / (1 + t), cc = 0.348f, bb = (1 - pp) / (1 + cc);
+    float k = VinInterp(kVinR, c.k, 10, rez);
+    float gc = c.comp ? 1 + k : 1.f;
+    int mm = c.tapsB ? Clamp(m, 0, 21) : Clamp(m, 0, 23);
+    if (model == FX_FHOOVER && mm == 0) mm = 1;   // (its first mode plays as the second)
+    float tp[5];
+    for (int j = 0; j < 5; j++) tp[j] = (c.tapsB ? kVinTapsB[mm][j] : kVinTapsA[mm][j]) * (c.invert && (j & 1) ? -1.f : 1.f);
+    float a1 = (float)exp(-kTwoPi * Max(c.fh1, 0.1f) / sr), a2 = (float)exp(-kTwoPi * c.fh2 / sr);
+    float af = c.fbHp > 0 ? (float)exp(-kTwoPi * c.fbHp / sr) : 0.f;
+    float cb = Shape(c.bias, c.lp, c.ln, c.nn);
+    for (int i = 0; i < n; i++)
+      for (int ch = 0; ch < 2; ch++) {
+        float v0 = gc * drv * io[ch][i], w;
+        if (c.servo) {
+          w = Shape(v0 - z1[ch] + c.bias, c.lp, c.ln, c.nn) - cb;
+          z1[ch] = Flush(z1[ch] + (1 - a1) * w);
+        } else {
+          float h = (1 + a1) * 0.5f * (v0 - x1[ch]) + a1 * h1[ch];
+          x1[ch] = v0; h1[ch] = Flush(h);
+          w = Shape(h + c.bias, c.lp, c.ln, c.nn) - cb;
+        }
+        float w2 = (1 + a2) * 0.5f * (w - w1[ch]) + a2 * o1[ch];
+        w1[ch] = w; o1[ch] = Flush(w2);
+        float fb = s[ch][3];
+        if (af > 0) { float hb = (1 + af) * 0.5f * (fb - fbx[ch]) + af * fbz[ch]; fbx[ch] = fb; fbz[ch] = Flush(hb); fb = hb; }
+        fb = Shape(fb, c.lf, c.lf, c.nf);
+        float u = w2 - k * fb, vv = u, out = tp[0] * u;
+        for (int j = 0; j < 4; j++) {
+          float sj = Flush(pp * s[ch][j] + bb * (vv + cc * u1[ch][j]));
+          u1[ch][j] = vv; s[ch][j] = sj; vv = sj; out += tp[j + 1] * sj;
+        }
+        io[ch][i] = out;
+      }
+  }
+  void reset() override {
+    memset(s, 0, sizeof s); memset(u1, 0, sizeof u1);
+    for (int ch = 0; ch < 2; ch++) z1[ch] = x1[ch] = h1[ch] = w1[ch] = o1[ch] = fbz[ch] = fbx[ch] = lo[ch] = bd[ch] = 0;
+  }
+};
+// 10.95 (as designed): a state variable filter (low = low + f band, high = x - low - q band, band = band + f high) at the host
+// rate; Mode crossfades low pass, band and the inverted high pass through measured weights; f and q from Cutoff and Rez as measured;
+// the output is held near full scale
+static const float kMorphX[8] = {0, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.725f, 0.8f};
+static const float kMorphF[8] = {0.00398f, 0.0156f, 0.0311f, 0.0617f, 0.1245f, 0.2339f, 0.5668f, 0.99f};   // (f at the knob)
+static const float kMorphR[7] = {0, 0.3f, 0.455f, 0.6f, 0.8f, 0.95f, 1};
+static const float kMorphQ[7] = {0.5f, 1.934f, 2.67f, 3.76f, 5.49f, 6.85f, 7.3f};                     // (Q: q = 1 / Q)
+struct FxMorphFilter : FxDsp {
+  float lo[2] = {}, bd[2] = {};
+  FxMorphFilter(double s) { sr = s; }
+  static void coefs(const float* p, double sr, float* f, float* q, float* wl, float* wb, float* wh) {
+    float x = Clamp(logf(Max(p[0], 1.f) / 27.5f) / logf(1000.f), 0.f, 1.f);
+    float lf = x <= 0.8f ? logf(VinInterp(kMorphX, kMorphF, 8, x)) : logf(0.99f) + (x - 0.8f) / 0.2f * (logf(1.0f) - logf(0.99f));
+    *f = Min(expf(lf) * (float)(44100.0 / sr), 1.f);   // (the measured f at 44.1 kHz, scaled to the rate)
+    *q = Min(1 / VinInterp(kMorphR, kMorphQ, 7, Clamp(p[1], 0.f, 1.f)), 0.995f * (4 - *f * *f) / (2 * *f));   // (held inside the stable range)
+    float m = Clamp(p[2], 0.f, 1.f);
+    // (Mode, as measured in 0.05 steps: low 1 - 2m, band 2 sqrt(2 min(m, 1 - m)), inverted high 1.033 (2m - 1) plus a trace)
+    *wl = Max(1 - 2 * m, 0.f); *wb = 2 * sqrtf(2 * Min(m, 1 - m)); *wh = 1.033f * Max(2 * m - 1, 0.f) + 0.0325f * *wb;
+  }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float f, q, wl, wb, wh;
+    coefs(p, sr, &f, &q, &wl, &wb, &wh);
     float* io[2] = {L, R};
     for (int i = 0; i < n; i++)
       for (int c = 0; c < 2; c++) {
-        float x = io[c][i] * drv, acc = 0;
-        for (int o = 0; o < 2; o++) {
-          float xi = o == 0 ? 0.5f * (xin[c] + x) : x;
-          float fb = st[c][3];
-          if (hpA > 0) { fbz[c] += hpA * (fb - fbz[c]); fb -= fbz[c]; }
-          if (model == FX_FJAPAN) fb = Clamp(fb * 1.2f, -0.9f, 0.9f);
-          else if (model == FX_FGENIUS) fb = tanhf(fb * 1.5f) / 1.5f;
-          float u = nl(xi - k * fb);
-          float y[5] = {u, 0, 0, 0, 0};
-          float in = u;
-          for (int s = 0; s < 4; s++) {
-            st[c][s] = Flush(st[c][s] + g * (nl(in) - nl(st[c][s])));
-            in = y[s + 1] = st[c][s];
-          }
-          float out = 0;
-          for (int s = 0; s < 5; s++) out += loopC[s] * y[s];
-          if (postN > 0) {   // the extra poles outside the loop
-            float q[5] = {out, 0, 0, 0, 0}, v = out;
-            for (int s = 0; s < postN; s++) { ps[c][s] = Flush(ps[c][s] + gp * (v - ps[c][s])); v = q[s + 1] = ps[c][s]; }
-            out = 0;
-            for (int s = 0; s <= postN; s++) out += postC[s] * q[s];
-          }
-          acc += out;
-        }
-        xin[c] = x;
-        io[c][i] = acc * 0.5f * outG * (1 + 0.15f * k);
+        float x = io[c][i];
+        float l = lo[c] + f * bd[c];
+        float hi = x - l - q * bd[c];
+        float b = Clamp(bd[c] + f * hi, -50.f, 50.f);
+        lo[c] = Flush(l); bd[c] = Flush(b);
+        float y = wl * l + wb * b + wh * (l + q * b - x);
+        y = Clamp(y, -4.f, 4.f);   // (the curve is 1 there already; keeps powf finite)
+        io[c][i] = y / powf(1 + powf(fabsf(y), 24.f), 1 / 24.f);   // (the output: a hard-kneed limit at 1)
       }
   }
-  void reset() override { memset(st, 0, sizeof st); memset(ps, 0, sizeof ps); fbz[0] = fbz[1] = xin[0] = xin[1] = 0; }
-};
-
-struct FxMorphFilter : FxDsp {   // Mode blends low pass (0 %), band pass (50 %) and high pass (100 %)
-  Svf f;
-  float k0 = -1, k1 = -1;
-  FxMorphFilter(double s) { sr = s; }
-  static void mix(float m, float* a, float* b, float* c) {
-    m = Clamp(m, 0.f, 1.f);
-    if (m < 0.5f) { *a = 1 - 2 * m; *b = 2 * m; *c = 0; }
-    else { *a = 0; *b = 2 - 2 * m; *c = 2 * m - 1; }
-  }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    float k = SvfK(p[1]);
-    if (p[0] != k0 || p[1] != k1) { k0 = p[0]; k1 = p[1]; f.set(sr, p[0], k); }
-    float a, b, c;
-    mix(p[2], &a, &b, &c);
-    for (int i = 0; i < n; i++) {
-      float lp, bp, hp;
-      f.run(L[i], 0, &lp, &bp, &hp);
-      L[i] = a * lp + b * bp * k + c * hp;
-      f.run(R[i], 1, &lp, &bp, &hp);
-      R[i] = a * lp + b * bp * k + c * hp;
-    }
-  }
   float response(const float* p, float hz) override {
-    float a, b, c, k = SvfK(p[1]);
-    mix(p[2], &a, &b, &c);
-    double w = hz / Max(20.f, p[0]), dr = 1 - w * w, di = k * w;
-    double nr = a - c * w * w, ni = b * k * w;
-    return (float)sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+    float f, q, wl, wb, wh;
+    coefs(p, sr, &f, &q, &wl, &wb, &wh);
+    // (low = f^2 z / D, band = f d / D: d = 1 - z, D = d^2 + f q z d + f^2 z, z = e^-jw; small complex sums by hand)
+    double w = kTwoPi * hz / sr, zr = cos(w), zim = -sin(w), dr = 1 - zr, di = -zim;
+    double d2r = dr * dr - di * di, d2i = 2 * dr * di, zdr = zr * dr - zim * di, zdi = zr * di + zim * dr;
+    double Dr = d2r + f * q * zdr + f * f * zr, Di = d2i + f * q * zdi + f * f * zim, DD = Dr * Dr + Di * Di;
+    double Lr = f * f * (zr * Dr + zim * Di) / DD, Li = f * f * (zim * Dr - zr * Di) / DD;
+    double Br = f * (dr * Dr + di * Di) / DD, Bi = f * (di * Dr - dr * Di) / DD;
+    double yr = wl * Lr + wb * Br + wh * (Lr + q * Br - 1), yi = wl * Li + wb * Bi + wh * (Li + q * Bi);
+    return (float)sqrt(yr * yr + yi * yi);
   }
-  void reset() override { f.clear(); }
+  void reset() override { lo[0] = lo[1] = bd[0] = bd[1] = 0; }
 };
 
 // ================================================================ FX
