@@ -111,10 +111,9 @@ float FxUnitFromOld(int type, int i, float v) {
       if (i == 2) return NormLog(v, 20.f, 1000.f);   // (9.78: the knob is 20 Hz - 20 kHz, as designed: the same Hz)
       if (i == 4) return Clamp((v + 1) * 0.5f, 0.f, 1.f);
       break;
-    case FX_MAUL:   // Freq Low 20 Hz .. 2 kHz, Freq High 500 Hz .. 18 kHz, Drives 0 .. 48 dB: now 0 .. 100 %
+    case FX_MAUL:   // Freq Low / Freq High in Hz, Drives 0 .. 48 dB: now 0 .. 100 % (10.93: both Freqs 20 Hz .. 20 kHz, as designed)
       if (i == 0) return (float)sh[Clamp((int)lroundf(v), 0, 23)];
-      if (i == 1) return NormLog(v, 20.f, 100.f);
-      if (i == 5) return NormLog(v, 500.f, 36.f);
+      if (i == 1 || i == 5) return NormLog(v, 20.f, 1000.f);
       if (i == 3 || i == 7) return Clamp(v / 48.f, 0.f, 1.f);
       break;
     case FX_DRIVER:
@@ -835,15 +834,15 @@ struct FxDistortion : FxDsp {
         float b = x - zl[c];                               // Low Cut
         zh[c] = Flush(zh[c] + aH * (b - zh[c]));           // Hi Cut
         float v = zh[c] * g, w;
+        // (Half-rect: the Op-amp's half x 1.1; below 0 it stops at -0.01. Its DC block runs on every Type, so a switch
+        // back to Half-rect has no stale offset - it thumped)
+        float r = v > 0 ? 1.1f * DistTab(kDistOpP, kDistOpN, v) : Max(v, -0.01f);
+        zr[c] = Flush(zr[c] + aR * (r - zr[c]));
         switch (type) {
           case 0: w = DistTab(kDistDiodeP, kDistDiodeN, v); break;
           case 1: w = DistTab(kDistOtaP, kDistOtaN, v); break;
           case 2: w = DistTab(kDistOpP, kDistOpN, v); break;
-          default: {
-            float r = v > 0 ? 1.1f * DistTab(kDistOpP, kDistOpN, v) : Max(v, -0.01f);   // (Half-rect: the Op-amp's half x 1.1; below 0 it stops at -0.01)
-            zr[c] = Flush(zr[c] + aR * (r - zr[c]));
-            w = r - zr[c];
-          }
+          default: w = r - zr[c];
         }
         zt[c] = Flush(zt[c] + aT * (w - zt[c]));           // Tone
         io[c][i] = zt[c] + cl * (x - zh[c]);              // Clean: what Low Cut / Hi Cut took away

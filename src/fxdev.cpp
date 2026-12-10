@@ -281,7 +281,7 @@ struct FxDriver : FxDsp {
 // sqrt 3) and its Gain.
 struct FxMaul : FxDsp {
   RefShaper shL, shH;
-  Biquad lo, hi;
+  BiquadT<double> lo, hi;   // (double: at 192 kHz a 20 Hz resonance in float lost 3 dB)
   float k[3] = {-1, -1, -1};
   FxMaul(double s) { sr = s; shL.setSr(s); shH.setSr(s); }
   void process(float* L, float* R, int n, const float* p, double) override {
