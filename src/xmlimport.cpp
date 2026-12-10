@@ -467,6 +467,8 @@ int FxParamByName(int type, const char* key) {
   char nk[64], a[96];
   Norm(key, nk, sizeof nk);
   if (!nk[0]) return -1;
+  // 10.92: the Noise Gate's Hysteresis in a preset had no measurable effect in the design: left at Heist's own (off)
+  if (type == FX_GATE && !strcmp(nk, "hysteresis")) return -1;
   // exact first (its label or its tooltip), then a name the label or tooltip starts with
   for (int pass = 0; pass < 2; pass++)
     for (int i = 0; i < d.nParams; i++) {

@@ -256,7 +256,7 @@ static const FxDef kDefs[FX_TYPES] = {
       {"Threshold", "Threshold", FK_DB, -95, 0, -40.06f, false, nullptr, 145, 50, 50, FC_TABLE, kTab_NoiseGate_1},
       {"Hold", "Hold", FK_MS, 0.1f, 1000, 0.1f, false, nullptr, 207, 50, 50},
       {"LPF", "LPF", FK_PCT, 0, 1, 1, false, nullptr, 82, 118, 50},
-      {"Hysteresis", "Hysteresis", FK_STEP, 0, 1, 1, false, "off|on", 145, 118, 50},
+      {"Hysteresis", "Hysteresis", FK_STEP, 0, 1, 0, false, "off|on", 145, 118, 50},   // (10.92: off to start - none was measurable in the design)
       {"Release", "Release", FK_MS, 1, 10000, 100, false, nullptr, 207, 118, 50}},
      250, 0},
     {"Limiter", 3,
@@ -340,7 +340,7 @@ static const FxDef kDefs[FX_TYPES] = {
      {{"Sensitivity", "Sensitivity", FK_PCT, 0, 1, 0, false, nullptr, 169, 50, 40},
       {"Attack", "Attack", FK_BIP, -1, 1, 0, false, nullptr, 69, 50, 40},
       {"Sustain", "Sustain", FK_BIP, -1, 1, 0, false, nullptr, 119, 50, 40},
-      {"Gain", "Gain", FK_DB, -40, 12, 0, true, nullptr, 219, 50, 40},
+      {"Gain", "Gain", FK_DB, -12, 12, 0, false, nullptr, 219, 50, 40},   // (10.92: -12 .. +12 dB, as designed (measured))
       {"Linked", "Mono Link Left And Right", FK_BOOL, 0, 1, 1, false, nullptr, 145, 110, 50}},
      250, 0},
     {"Drum Dynamics", 4,   // (9.75: the design's SChain button - new, last)
@@ -868,110 +868,110 @@ struct FxBitCrush : FxDsp {
   void reset() override { lo.clear(); hi.clear(); tone.clear(); ph = 1; hold[0] = hold[1] = 0; }   // (10.74: the sample-and-hold from its start)
 };
 
-struct FxComp : FxDsp {   // fixed-threshold FET-style compressor: Input drives into it, Output makes up
-  float env = 0, ms = 0;
-  FxComp(double s) { sr = s; }
+// 10.92: the Channel Compressor as designed (measured, fitted to the reference within about 0.5 dB): a feed-forward
+// compressor on the CompCore. Per Ratio button: threshold (dB, after Input), slope, soft knee and the gain it adds; a
+// one-pole 35 Hz high pass in the path (15 Hz on Nuke!). Attack 0..1 = 0 .. 1.57 ms, Release 0..1 = 31 ms .. 2.3 s
+// (on Release^0.846, log-spaced); a quick 0.5 ms RMS detector.
+// (The Ratio buttons are nominal: the measured ratios are about 3.1, 4.2, 5.3, 8.6 and 7.7 : 1.)
+struct FxComp : FxDsp {
+  CompCore cc;
+  float key[3] = {-1, -1, -1};
+  FxComp(double s) { sr = s; cc.sr = s; }
   void process(float* L, float* R, int n, const float* p, double) override {
-    static const float ratios[5] = {4, 8, 12, 20, 60};
+    static const float kSt[5][4] = {{-14.827f, 0.680f, -2.709f, 0.818f}, {-15.478f, 0.761f, 1.216f, 0.644f}, {-14.852f, 0.812f, 2.753f, 0.357f},
+                                    {-11.803f, 0.884f, 2.867f, 0.379f}, {-26.826f, 0.870f, -2.701f, 12.301f}};
     int rk = Clamp((int)lroundf(p[2]), 0, 4);
-    float ratio = ratios[rk];
-    float inG = DbG(p[0]), outG = DbG(p[1]);
-    float at = TimeCoef(sr, p[3] * (rk == 4 ? 0.5 : 1)), rt = TimeCoef(sr, p[4]);
-    // 9.55 (measured at its defaults: a -6 dBFS sine comes out 3.6 dB down, -20 dB RMS noise 0.26 dB
-    // down): an RMS detector (10 ms) against -13.8 dB
-    const float thr = -13.8f;
-    const float rc = TimeCoef(sr, 10.0);
-    float maxGr = 0;
+    // (the knobs' travel 0..1, back from their shown times: Attack 0.02 .. 1.2 ms, Release 50 .. 1200 ms, both log)
+    float a = Clamp(logf(Max(p[3], 1e-4f) / 0.02f) / logf(60.f), 0.f, 1.f), r = Clamp(logf(Max(p[4], 1e-3f) / 50.f) / logf(24.f), 0.f, 1.f);
+    if (key[0] != rk || key[1] != a || key[2] != r) {
+      key[0] = (float)rk; key[1] = a; key[2] = r;
+      double ta = exp(-57.44 + (-6.455 + 57.44) * a), tr = exp(-3.4567 + (0.8364 + 3.4567) * pow(r, 0.846));
+      cc.setTimes(ta, tr, ta * exp(14.4992), exp(-11.0591), 0.0492f, exp(-7.5919));
+      cc.thr = kSt[rk][0]; cc.slope = kSt[rk][1]; cc.knee = kSt[rk][2];
+      cc.setHp(rk == 4 ? 15.0 : 35.0);
+    }
+    float inG = DbG(p[0]), outG = DbG(p[1] + kSt[rk][3]), maxGr = 0;
     for (int i = 0; i < n; i++) {
-      float l = L[i] * inG, r = R[i] * inG;
-      ms += rc * (0.5f * (l * l + r * r) - ms);
-      float lv = ms > 1e-12f ? 10.f * log10f(ms) : -120.f;
-      float over = lv - thr;
-      float gr = over > 0 ? over * (1 - 1 / ratio) : 0;
-      env += (gr > env ? at : rt) * (gr - env);
-      float g = DbG(-env) * outG;
-      if (rk == 4) g *= 1.25f;   // Nuke!: all buttons in, extra grit
+      float l = cc.hpRun(L[i] * inG, 0), r2 = cc.hpRun(R[i] * inG, 1);
+      float g = cc.gain(l, r2) * outG;
       L[i] = l * g;
-      R[i] = r * g;
-      maxGr = Max(maxGr, env);
+      R[i] = r2 * g;
+      maxGr = Max(maxGr, cc.grDb());
     }
     gr = maxGr;
   }
-  void reset() override { env = 0; ms = 0; }
+  void reset() override { cc.clear(); }
 };
 
+// 10.92: the Noise Gate as designed (measured): it opens while the signal's peaks reach the threshold - the knob's
+// Threshold reads -95 .. 0 dB, but the level it opens at is (measured, sine peaks) -38.6 dB at 0, -22.5 at 0.05, -18.5 at
+// 0.1, -13.5 at 0.2, -9.5 at 0.3, -5.5 at 0.5, -2.5 at 0.7, -0.5 at 0.9 and +0.5 at the top; Hysteresis (on: 6 dB)
+// closes it that much lower. The gain glides open with 0.169 x Attack and shut with 0.236 x Release (as time constants),
+// after Hold x 5.44; LPF sets how far it shuts: the closed gain is 1 - LPF (at 100 % silence).
 struct FxGateDsp : FxDsp {
-  float env = 0, g = 0, lpz[2] = {0, 0};
+  float g = 0;
   int holdLeft = 0;
   bool open = false;
   FxGateDsp(double s) { sr = s; }
+  static float OpenDb(float k) {
+    static const float kk[10] = {0, 0.025f, 0.05f, 0.1f, 0.2f, 0.3f, 0.5f, 0.7f, 0.9f, 1};
+    static const float vv[10] = {-38.6f, -27.4f, -22.5f, -18.5f, -13.5f, -9.5f, -5.5f, -2.5f, -0.5f, 0.54f};
+    k = Clamp(k, 0.f, 1.f);
+    int i = 0;
+    while (i < 8 && k > kk[i + 1]) i++;
+    return vv[i] + (vv[i + 1] - vv[i]) * (k - kk[i]) / (kk[i + 1] - kk[i]) - 0.37f;
+  }
+  static float KnobOf(float shownDb);   // (the Threshold knob's travel, back from its shown dB)
   void process(float* L, float* R, int n, const float* p, double) override {
-    float at = TimeCoef(sr, p[0]), rt = TimeCoef(sr, p[5]);
-    float thOpen = DbG(p[1]), thClose = DbG(p[1] - p[4]);
-    int hold = (int)(p[2] * 0.001 * sr);
-    float lc = OnePoleCoef(sr, 100.0 * pow(200.0, (double)p[3]));   // side-chain low-pass: 100 Hz .. 20 kHz
-    float dc = TimeCoef(sr, 1.0);
+    float thO = DbG(OpenDb(KnobOf(p[1]))), thC = thO * DbG(-p[4]);
+    float at = TimeCoef(sr, p[0] * 0.1693), rt = TimeCoef(sr, p[5] * 0.2359);
+    int hold = (int)(p[2] * 5.44 * 0.001 * sr);
+    float floorG = 1.f - Clamp(p[3], 0.f, 1.f);
     for (int i = 0; i < n; i++) {
-      lpz[0] += lc * (L[i] - lpz[0]);
-      lpz[1] += lc * (R[i] - lpz[1]);
-      float k = Max(fabsf(lpz[0]), fabsf(lpz[1]));
-      env = k > env ? k : env + dc * 0.05f * (k - env);
-      if (!open && env >= thOpen) { open = true; holdLeft = hold; }
+      float k = Max(fabsf(L[i]), fabsf(R[i]));
+      if (!open && k >= thO) { open = true; holdLeft = hold; }
       else if (open) {
-        if (env >= thClose) holdLeft = hold;
+        if (k >= thC) holdLeft = hold;
         else if (--holdLeft <= 0) open = false;
+        holdLeft = Min(holdLeft, hold);   // (a shorter Hold takes effect at once)
       }
-      float t = open ? 1.f : 0.f;
+      float t = open ? 1.f : floorG;
       g += (t > g ? at : rt) * (t - g);
       L[i] *= g;
       R[i] *= g;
     }
-    gr = (1 - g) * 40;
+    gr = g < 1e-5f ? 100.f : -GainDb(g);
   }
-  void reset() override { env = g = 0; open = false; lpz[0] = lpz[1] = 0; }
+  void reset() override { g = 0; open = false; holdLeft = 0; }
 };
 
+float FxGateDsp::KnobOf(float shownDb) { return FxToNorm(FxInfo(FX_GATE).p[1], shownDb); }
+
+// 10.92: the Limiter as designed (measured): a clipper with no memory, y = Post x shape(Pre x x). Hardness sets where the
+// curve leaves the straight line: the knee k = 1 - 1 / (1 + (Hardness / 0.1)^3.17); under k the signal passes untouched,
+// above it a tanh rounds it into the ceiling (1.0): y = k + (1 - k) tanh((|x| - k) / (1 - k)). Hardness 0 is a plain tanh,
+// from about 0.4 up it is a hard clip at 0 dBFS.
 struct FxLimiterDsp : FxDsp {
-  float env = 0;
   FxLimiterDsp(double s) { sr = s; }
+  static float Knee(float h) { h = Clamp(h, 0.f, 1.f); return 1.f - 1.f / (1.f + powf(h / 0.1f, 3.17f)); }
+  static float Shape(float v, float k) {
+    float a = fabsf(v);
+    if (a <= k) return v;
+    float r = k >= 0.99999f ? 1.f : k + (1 - k) * tanhf((a - k) / (1 - k));
+    return copysignf(r, v);
+  }
   void process(float* L, float* R, int n, const float* p, double) override {
     float pre = DbG(p[0]), post = p[2] <= -199.f ? 0.f : DbG(p[2]);
-    float knee = (1 - p[1]) * 9.f;   // soft knee width (dB)
-    // 9.29: high Hardness clips peaks brick-wall; lower settings act more slowly (gentler attack and release)
-    float h = Clamp(p[1], 0.f, 1.f);
-    float at = h > 0.98f ? 1.f : TimeCoef(sr, 4.0 * (1 - h) * (1 - h));
-    float rt = TimeCoef(sr, 30.0 + 270.0 * (1 - h));
-    float maxGr = 0;
+    float k = Knee(p[1]), inPk = 0, outPk = 0;
     for (int i = 0; i < n; i++) {
-      float l = L[i] * pre, r = R[i] * pre;
-      float pk = Max(fabsf(l), fabsf(r));
-      float lv = pk > 1e-6f ? 20.f * log10f(pk) : -120.f;
-      float over = lv + 0.1f;   // ceiling -0.1 dB
-      float need;
-      if (over <= -knee * 0.5f) need = 0;
-      else if (over >= knee * 0.5f || knee <= 0) need = over;
-      else { float x = over + knee * 0.5f; need = x * x / (2 * knee); }
-      env += (need > env ? at : rt) * (need - env);
-      float g = DbG(-env);
-      float yl = l * g, yr = r * g;
-      if (h <= 0.98f) {   // 10.72: the slower settings' overshoot (a drum's first milliseconds came through up to 15 dB over)
-        yl = CeilClip(yl); yr = CeilClip(yr);   //  is rounded off into the ceiling: it holds at every Hardness
-        maxGr = Max(maxGr, env + Max(0.f, GainDb(Max(fabsf(l * g), fabsf(r * g))) + 0.1f));
-      }
+      float l = L[i] * pre, r = R[i] * pre, yl = Shape(l, k), yr = Shape(r, k);
+      inPk = Max(inPk, Max(fabsf(l), fabsf(r)));
+      outPk = Max(outPk, Max(fabsf(yl), fabsf(yr)));
       L[i] = yl * post;
       R[i] = yr * post;
-      maxGr = Max(maxGr, env);
     }
-    gr = maxGr;
+    gr = inPk > 1e-6f && outPk > 1e-9f ? Max(0.f, GainDb(inPk / outPk)) : 0.f;   // (the meter: how far the peaks were rounded)
   }
-  // above 1 dB under the ceiling (-0.1 dB) a tanh knee into it
-  static float CeilClip(float x) {
-    const float cg = 0.98855309f, ks = 0.88104887f;   // DbG(-0.1), DbG(-1.1)
-    float a = fabsf(x);
-    if (a <= ks) return x;
-    return copysignf(ks + (cg - ks) * tanhf((a - ks) / (cg - ks)), x);
-  }
-  void reset() override { env = 0; }
 };
 
 // 10.89: both bells run at twice the sample rate (Os2), as designed (the top bells widen like that)
@@ -1465,6 +1465,12 @@ static void ParseSlotValues(FxSlot& s, const char* q) {
     if (e) { int n = Min((int)(e - q - 1), (int)sizeof s.pname - 1); memcpy(s.pname, q + 1, n); s.pname[n] = 0; }
   }
 }
+// 10.92: saved values held to each knob's range (a range that changed would otherwise play a value the knob can't show)
+static void FxClampSlot(FxSlot& s) {
+  if (s.type <= 0 || s.type >= FX_TYPES) return;
+  const FxDef& d = FxInfo(s.type);
+  for (int i = 0; i < d.nParams; i++) s.p[i] = FxClampParam(d.p[i], s.p[i]);
+}
 // (9.76: the values are read - and brought up from an older version's units - before the running device sees them)
 bool FxApplyText(FxSlot& s, const char* t, int ver) {
   int type = ParseSlotName(t);
@@ -1474,6 +1480,7 @@ bool FxApplyText(FxSlot& s, const char* t, int ver) {
   tmp.setDefaults();
   ParseSlotValues(tmp, t);
   if (ver < 9976) FxUpgradeModes(tmp, ver);
+  FxClampSlot(tmp);
   memcpy(s.p, tmp.p, sizeof s.p);
   s.trim = tmp.trim; s.mix = tmp.mix; s.level = tmp.level; s.active = tmp.active;
   memcpy(s.pname, tmp.pname, sizeof s.pname);
@@ -1491,6 +1498,7 @@ bool FxLoadSlot(FxSlot& s, const char* t, double sr, FxGraveyard& gy, int epoch,
   s.preset = -1;
   ParseSlotValues(s, t);
   if (ver < 9976) FxUpgradeModes(s, ver);
+  FxClampSlot(s);
   AtomicStore(&s.dsp, nd);
   AtomicAdd(&gFxGen, 1);
   gy.add(old, epoch);

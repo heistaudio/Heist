@@ -85,7 +85,7 @@ static const FxFactory kFactory[] = {
     {FX_CHCOMP, "", "Snare - More Body", "0:9.9645 1:0.0057 2:0 3:1.2 4:154.51 m:1"},
     {FX_CHCOMP, "", "Snare - More Tail", "0:20.1645 1:-1.1943 2:0 3:0.1549 4:310.88 m:1 o:0.87"},
     {FX_CHCOMP, "", "Suck Out", "0:17.7045 1:3.8 2:2 3:0.6765 4:50 m:1"},
-    {FX_GATE, "", "Drum Starting Point", "0:0.1 1:-50 2:30.1995 3:0.47 4:1 5:190.55 m:1"},
+    {FX_GATE, "", "Drum Starting Point", "0:0.1 1:-50 2:30.1995 3:0.47 4:0 5:190.55 m:1"},
     {FX_GATE, "", "Staccato", "0:0.3631 1:-95 2:10 3:0.16 4:0 5:100 m:1"},
     {FX_LIMITER, "", "Annihilate", "0:18 1:1 2:-12.0396 m:1"},
     {FX_LIMITER, "", "Break Fattener", "0:16.3877 1:1 2:-8.7416 m:0.275"},

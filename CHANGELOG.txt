@@ -1,6 +1,15 @@
 Heist - changelog
 =================
 
+10.92  (9 December 2026)
+
+- Dynamics reworked to their design curves: Limiter (a clean clipper, Hardness from soft to hard), Channel, Bus and VCA
+  Compressors (thresholds, ratios, knees, attack and release as designed; VCA SC In drives the detector only), and the
+  Noise Gate (opening levels, attack / hold / release, LPF sets how far it closes).
+- Noise Gate: Hysteresis off by default; a shorter Hold now takes effect at once.
+- Bus Compressor: Analog Limiting no longer clips (as designed); changing Release while it recovers no longer jumps.
+- Envelope Shaper Gain: -12 .. +12 dB. Saved effect values are kept inside each knob's range.
+
 10.91  (9 December 2026)
 
 - Delay reworked to its design curves: exact delay times and note values, one-pole Low cut / Hi cut in the repeats,

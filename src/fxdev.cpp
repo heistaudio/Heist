@@ -416,64 +416,72 @@ struct FxWidthDsp : FxDsp {
   }
 };
 
-struct FxBusComp : FxDsp {   // console bus compressor: RMS-ish detector, stepped attack / release, Auto release
-  float ms = 0, env = 0, slowGr = 0;
-  FxBusComp(double s) { sr = s; }
+// 10.92: the Bus Compressor as designed (measured, fitted to the reference within about 0.5 dB): a feed-forward compressor on
+// the CompCore with a 4.7 ms RMS detector. Threshold knob 0..1 = -47.9 .. +2.3 dB; per Ratio (2 / 4 / 10): threshold offset,
+// slope and a wide soft knee (measured ratios about 1.95, 3.9 and 6.4 : 1, below the labels). Attack steps: the first three as quick as the detector, then 3.5, 8.7 and 69 ms. Release
+// steps: 73 % at once + 27 % over 8.8 ms, then 91, 187 and 369 ms; Auto lets 64 % go at once and holds the rest (20 s).
+// Limit: as designed it changes almost nothing (no clipping even 30 dB over 0 dBFS; at most 0.1 dB more reduction on 2:1
+// near 0 dBFS in), so the button is kept for presets but does not change the sound.
+struct FxBusComp : FxDsp {
+  CompCore cc;
+  int key[3] = {-1, -1, -1};
+  FxBusComp(double s) { sr = s; cc.sr = s; }
   void process(float* L, float* R, int n, const float* p, double) override {
-    static const float ratios[3] = {2, 4, 10};
-    static const float atks[6] = {0.1f, 0.3f, 1, 3, 10, 30};
-    static const float rels[4] = {150, 350, 650, 1250};   // (9.76: the design's 0.15, 0.35, 0.65 and 1.25 s)
-    float thr = p[0], ratio = ratios[Clamp((int)lroundf(p[1]), 0, 2)];
-    float at = TimeCoef(sr, atks[Clamp((int)lroundf(p[2]), 0, 5)]);
-    int rk = Clamp((int)lroundf(p[3]), 0, 4);
-    float mk = DbG(p[4]);
-    bool limit = p[5] > 0.5f;
-    float dc = TimeCoef(sr, 2.0), sc = TimeCoef(sr, 400.0);
-    float maxGr = 0;
+    static const float kSt[3][3] = {{-7.016f, 0.488f, 17.197f}, {0.f, 0.742f, 17.397f}, {1.861f, 0.843f, 11.162f}};
+    static const double kAtk[6] = {2e-5, 2e-5, 2e-5, 0.0035345, 0.0087466, 0.0694811};
+    static const double kRel[5][2] = {{0.27198, 0.0088160}, {1, 0.0908320}, {1, 0.1873996}, {1, 0.3688542}, {0.36437, 20.0855}};
+    int rk = Clamp((int)lroundf(p[1]), 0, 2), ak = Clamp((int)lroundf(p[2]), 0, 5), lk = Clamp((int)lroundf(p[3]), 0, 4);
+    if (key[0] != rk || key[1] != ak || key[2] != lk) {
+      key[0] = rk; key[1] = ak; key[2] = lk;
+      float w = cc.w2;
+      cc.setTimes(kAtk[ak], 1.670e-5, kAtk[ak], kRel[lk][1], (float)kRel[lk][0], 0.0047023);
+      cc.w2 = w;
+      cc.reshare((float)kRel[lk][0]);   // (a new Release step carries on from the reduction in use)
+      cc.slope = kSt[rk][1]; cc.knee = kSt[rk][2];
+    }
+    float k = Clamp((p[0] + 30.f) / 50.f, 0.f, 1.f);   // (the knob's travel, back from its shown -30 .. +20 dB)
+    cc.thr = -47.86f + 50.11f * k + kSt[rk][0];
+    float mk = DbG(p[4]), maxGr = 0;
     for (int i = 0; i < n; i++) {
-      float d = Max(fabsf(L[i]), fabsf(R[i]));
-      ms += dc * (d * d - ms);
-      float lv = GainDb(sqrtf(ms) * 1.41f);
-      float over = lv - thr;
-      if (limit && over > 0) over = 10.f * tanhf(over / 10.f);   // the detector saturates: attacks come through more openly
-      float want = over > 1 ? (over - 0.5f) * (1 - 1 / ratio) : over > -1 ? (over + 1) * (over + 1) * 0.25f * (1 - 1 / ratio) : 0.f;
-      float rt;
-      if (rk < 4) rt = TimeCoef(sr, rels[rk]);
-      else {   // Auto: quick release after short peaks, slow after sustained compression
-        slowGr += sc * (env - slowGr);
-        rt = TimeCoef(sr, slowGr > 3 ? 900.0 : 150.0);
-      }
-      env += (want > env ? at : rt) * (want - env);
-      float g = DbG(-env) * mk;
+      float g = cc.gain(L[i], R[i]) * mk;
       L[i] *= g;
       R[i] *= g;
-      maxGr = Max(maxGr, env);
+      maxGr = Max(maxGr, cc.grDb());
     }
     gr = maxGr;
   }
-  void reset() override { ms = env = slowGr = 0; }
+  void reset() override { cc.clear(); }
 };
 
+// 10.92: the VCA Compressor as designed (measured, fitted to the reference within about 0.4 dB): a peak detector, a hard
+// knee, the gain reduction smoothed in dB. SC In only drives the detector (the signal itself passes at its own level);
+// Ratio knob k = 1 + 5.61 k : 1; Attack 0..1 = 77 us .. 62 ms and Release 0..1 = 13.8 ms .. 20 s (both log-spaced: the
+// top of Release all but holds).
 struct FxVcaComp : FxDsp {
-  float env = 0;
-  FxVcaComp(double s) { sr = s; }
+  CompCore cc;
+  float key[3] = {-1, -1, -1};
+  FxVcaComp(double s) { sr = s; cc.sr = s; }
   void process(float* L, float* R, int n, const float* p, double) override {
-    float in = DbG(p[0]), thr = p[1], ratio = Clamp(p[2], 1.f, 50.f), out = DbG(p[5]);
-    float at = TimeCoef(sr, Clamp(p[3], 0.1f, 100.f)), rt = TimeCoef(sr, Clamp(p[4], 10.f, 2000.f));
-    float maxGr = 0;
+    const FxDef& d = FxInfo(FX_VCACOMP);
+    float rk = FxToNorm(d.p[2], p[2]), a = FxToNorm(d.p[3], p[3]), r = FxToNorm(d.p[4], p[4]);   // (the knobs' travel)
+    if (key[0] != rk || key[1] != a || key[2] != r) {
+      key[0] = rk; key[1] = a; key[2] = r;
+      double ta = exp(-9.4694 + (-2.7834 + 9.4694) * a), tr = exp(-4.2844 + (3.0 + 4.2844) * r);
+      cc.setTimes(ta, tr, ta, tr, 0.f, 0.0);
+      cc.slope = 1.f - 1.f / (1.f + 5.6126f * rk);
+      cc.knee = 0.f;
+    }
+    cc.thr = p[1] + 0.0507f;
+    float in = DbG(p[0]), out = DbG(p[5]), maxGr = 0;
     for (int i = 0; i < n; i++) {
-      float l = L[i] * in, r = R[i] * in;
-      float over = GainDb(Max(fabsf(l), fabsf(r))) - thr;
-      float want = over > 0 ? over * (1 - 1 / ratio) : 0.f;
-      env += (want > env ? at : rt) * (want - env);
-      float g = DbG(-env) * out;
-      L[i] = l * g;
-      R[i] = r * g;
-      maxGr = Max(maxGr, env);
+      float g = cc.gain(L[i] * in, R[i] * in) * out;
+      L[i] *= g;
+      R[i] *= g;
+      maxGr = Max(maxGr, cc.grDb());
     }
     gr = maxGr;
   }
-  void reset() override { env = 0; }
+  void reset() override { cc.clear(); }
 };
 
 struct FxEnvShaper : FxDsp {

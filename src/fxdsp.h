@@ -336,3 +336,49 @@ struct Shaper {
   }
   void clear() { prev[0] = prev[1] = hold[0] = hold[1] = ph[0] = ph[1] = 0; dcz[0] = dcz[1] = 0; dcFresh[0] = dcFresh[1] = true; dcModel[0] = dcModel[1] = -1; osc = 0; pink[0] = pink[1] = Pink(); rng = Rng(); }
 };
+
+// 10.92: the compressors as designed (measured): a feed-forward compressor - an RMS detector (time rms) on the louder side,
+// a gain law (threshold, slope = 1 - 1/ratio, a soft knee of width knee dB), the gain reduction smoothed in dB by two stages
+// (stage 1: attack / release; stage 2, a share w2 of it: attack ta2 / release tr2) and an optional one-pole high pass in the
+// path. Times in seconds.
+struct CompCore {
+  double sr = 44100;
+  float thr = 0, slope = 0, knee = 0, mk = 1, w2 = 0;
+  float aa = 1, ar = 1, aa2 = 1, ar2 = 1, am = 1, hc = 1;
+  bool hp = false;
+  float ms = 0, g1 = 0, g2 = 0, hz[2] = {0, 0}, hx[2] = {0, 0};
+  static float Coef(double sr, double t) { return t <= 0 ? 1.f : (float)(1.0 - exp(-1.0 / (t * sr))); }
+  void setTimes(double ta, double tr, double ta2, double tr2, float share, double trms) {
+    aa = Coef(sr, ta); ar = Coef(sr, tr); aa2 = Coef(sr, ta2); ar2 = Coef(sr, tr2); w2 = share; am = Coef(sr, trms);
+  }
+  void setHp(double hz_) { hp = hz_ > 0; hc = hp ? (float)exp(-kTwoPi * hz_ / sr) : 1.f; }
+  // (a negative knee, as fitted: nothing until knee/2 dB over, then the full law at once - a step)
+  float law(float lv) const {
+    float o = lv - thr;
+    if (o <= -knee * 0.5f) return 0.f;
+    if (knee <= 0 || o >= knee * 0.5f) return o * slope;
+    float u = o + knee * 0.5f;
+    return slope * u * u / (2 * knee);
+  }
+  float hpRun(float v, int c) {
+    if (!hp) return v;
+    float h = hc * (hz[c] + v - hx[c]);
+    hx[c] = v; hz[c] = Flush(h);
+    if (!(fabsf(h) < 1e30f)) hx[c] = hz[c] = 0;   // (a bad sample - Inf / NaN - must not stick in the filter)
+    return h;
+  }
+  // the gain (linear) for this sample from the detector input (dl, dr); also keeps the reduction in dB
+  float gain(float dl, float dr) {
+    float d2 = Max(dl * dl, dr * dr);
+    if (!(d2 < 1e10f)) d2 = 1e10f;   // (Inf / NaN in: held at +100 dBFS so the detector stays finite)
+    ms = Flush(ms + am * (d2 - ms));
+    float want = law(10.f * log10f(ms + 1e-20f));
+    g1 += (want > g1 ? aa : ar) * (want - g1);
+    g2 += (want > g2 ? aa2 : ar2) * (want - g2);
+    return grDb() < 0.f ? 1.f : DbG(-grDb());
+  }
+  float grDb() const { return (1 - w2) * g1 + w2 * g2; }
+  // a new release share re-seeds both stages at the reduction in use (else it would jump while recovering)
+  void reshare(float share) { if (share != w2) { float c = grDb(); w2 = share; g1 = g2 = c; } }
+  void clear() { ms = g1 = g2 = 0; hz[0] = hz[1] = hx[0] = hx[1] = 0; }
+};
