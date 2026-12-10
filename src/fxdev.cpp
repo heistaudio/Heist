@@ -311,8 +311,12 @@ struct FxMaul : FxDsp {
 
 // Ring Mod (9.78, measured): Drive is a gain into a soft clip (half scale at its top), times the
 // oscillator (Pitch 0 = 440 Hz, up to half the sample rate). Noise modes hold a new value every half period.
+// 10.94 (measured, to within 0.1 % of the design): the saw carries a DC of 7.885 x the phase step; the triangle is the
+// square integrated with a leak of 0.2 x the phase step, the parabola the saw integrated with a leak of one phase step
+// (so its DC grows with the pitch, as designed). Both integrators start from zero. Pink noise: the white values filtered
+// pink in their own sequence (-3 dB/octave below the hold rate), not per sample.
 struct FxRingModDsp : FxDsp {
-  double ph = 0;
+  double ph = 0, vt = 0, vp = 0;
   float hold = 0, hold2 = 0;
   Rng rng;
   Pink pink;
@@ -323,28 +327,32 @@ struct FxRingModDsp : FxDsp {
     double dt = Clamp((double)p[1], 0.1, sr * 0.5) / sr;
     float g = p[2] <= -199.f ? 0.f : DbG(p[2]);
     for (int i = 0; i < n; i++) {
-      double t = ph, p0 = ph;
+      double t = ph, p0 = ph, saw = 2 * t - 1 + 7.885 * dt;
+      vt = vt * (1 - 0.2 * dt) + 4 * dt * (t < 0.5 ? 1 : -1);   // (both run in every mode: a change of mode carries on)
+      vp = vp * (1 - dt) + 8 * dt * saw;
       float o;
       switch (mode) {
         case 0: o = (float)cos(6.283185307179586 * t); break;   // (cos: still sounds at exactly half the sample rate)
-        case 1: o = (float)(t < 0.5 ? 4 * t - 1 : 3 - 4 * t); break;
-        case 2: o = (float)(2 * t - 1 + 8.5 * dt); break;   // (as designed: some dry signal, more at high pitch)
+        case 1: o = (float)vt; break;
+        case 2: o = (float)saw; break;
         case 3: o = t < 0.5 ? 1.f : -1.f; break;
-        case 4: { double x = 2 * t - 1; o = (float)(2 * x * x); break; }   // (with its DC, as designed)
+        case 4: o = (float)vp; break;
         case 5: o = hold; break;
         default: o = hold2; break;
       }
       ph += dt;
-      if (mode >= 5) {
-        float wv = rng.white(), pv = pink.run(wv) * kShPinkGain;
-        if (floor(p0 * 2.0) != floor(ph * 2.0)) { hold = wv; hold2 = pv; }
+      if (mode >= 5 && floor(p0 * 2.0) != floor(ph * 2.0)) {   // (a new value every half period)
+        float wv = rng.white();
+        hold = wv;
+        hold2 = pink.run(wv) * 0.6586f;   // 10.94: as designed, the pink filter runs on the held values themselves
       }
       ph -= floor(ph);
       L[i] = 0.5f * Sat(g * L[i]) * o;
       R[i] = 0.5f * Sat(g * R[i]) * o;
     }
   }
-  void reset() override { ph = 0; hold = hold2 = 0; pink = Pink(); rng = Rng(); }
+  void reset() override { ph = vt = vp = 0; hold = hold2 = 0; pink = Pink(); rng = Rng(); }
+  void retrig() override { ph = vt = vp = 0; }
 };
 
 struct FxDirtyDac : FxDsp {
@@ -379,6 +387,7 @@ struct FxDirtyDac : FxDsp {
     }
   }
   void reset() override { hold[0] = hold[1] = last[0] = last[1] = glitch[0] = glitch[1] = 0; aa1.clear(); aa2.clear(); droop.clear(); ph = 1; }   // (10.74: the DAC's clock from its start)
+  void retrig() override { ph = 1; }   // 10.94: (the DAC's clock starts over on a hit)
 };
 
 struct FxAnalogRingMod : FxDsp {
@@ -976,41 +985,62 @@ struct FxMorphFilter : FxDsp {   // Mode blends low pass (0 %), band pass (50 %)
 };
 
 // ================================================================ FX
-struct Hilbert {   // two all-pass chains 90 degrees apart (Niemitalo's coefficients)
-  float sa[4][4] = {}, sb[4][4] = {}, dly = 0;
-  static float ap(float x, float c, float* s) { float y = c * (x + s[3]) - s[1]; s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = y; return y; }
-  void run(float x, float* i, float* q) {
-    static const float A[4] = {0.6923878f * 0.6923878f, 0.9360654322959f * 0.9360654322959f, 0.9882295226860f * 0.9882295226860f, 0.9987488452737f * 0.9987488452737f};
-    static const float B[4] = {0.4021921162426f * 0.4021921162426f, 0.8561710882420f * 0.8561710882420f, 0.9722909545651f * 0.9722909545651f, 0.9952884791278f * 0.9952884791278f};
+// 10.94: the Frequency Shifter as designed (measured: its image sideband matches the design within 0.2 dB from 50 Hz up):
+// it runs at twice the rate, its 90 degree pair a polyphase all-pass design of 7 coefficients with a transition width of
+// 0.05 of that rate (so the lowest tones keep much of their mirror image - at 44.1 kHz: -1.4 dB at 50 Hz, -30 dB at 1 kHz,
+// under -70 dB from 2 kHz; at higher rates the design keeps more of it, as measured at 48 and 96 kHz), and its output is the upper sideband at 1 / sqrt 2 (-3 dB).
+struct Hilbert7 {
+  float s[7][4] = {}, dly = 0;
+  static float ap(float x, float c, float* q) { float y = c * (x + q[3]) - q[1]; q[1] = q[0]; q[0] = x; q[3] = q[2]; q[2] = Flush(y); return q[2]; }
+  void run(float x, float* re, float* im) {
+    static const float C[7] = {0.0457281480162f, 0.1680875457124f, 0.3325011117395f, 0.5044857502829f,
+                               0.6632020224194f, 0.8037808679111f, 0.9338558037446f};
     float a = x, b = x;
-    for (int k = 0; k < 4; k++) { a = ap(a, A[k], sa[k]); b = ap(b, B[k], sb[k]); }
-    *i = dly;
-    dly = a;
-    *q = b;
+    for (int k = 0; k < 7; k += 2) a = ap(a, C[k], s[k]);
+    for (int k = 1; k < 7; k += 2) b = ap(b, C[k], s[k]);
+    *re = a;
+    *im = dly;   // (the odd chain one sample later: 90 degrees behind the even one)
+    dly = b;
   }
-  void clear() { memset(sa, 0, sizeof sa); memset(sb, 0, sizeof sb); dly = 0; }
+  void clear() { memset(s, 0, sizeof s); dly = 0; }
 };
 
 struct FxFreqShift : FxDsp {
-  Hilbert h[2];
-  double ph = 0;
+  Hilbert7 h[2];
+  Os2 os[2];
+  DryAlign dry;
+  double ph = 0.125;
   FxFreqShift(double s) { sr = s; }
   void process(float* L, float* R, int n, const float* p, double) override {
-    double inc = Clamp((double)p[0], -sr * 0.45, sr * 0.45) / sr;
-    float amp = Clamp(p[1], 0.f, 1.f);
+    double inc = Clamp((double)p[0], -sr * 0.45, sr * 0.45) / (2 * sr);
+    float amp = Clamp(p[1], 0.f, 1.f) * 0.70710678f;
     float* io[2] = {L, R};
     for (int i = 0; i < n; i++) {
-      ph += inc;
-      ph -= floor(ph);
-      float cs = (float)cos(kTwoPi * ph), sn = (float)sin(kTwoPi * ph);
+      float u[2][2];
       for (int c = 0; c < 2; c++) {
-        float re, im;
-        h[c].run(io[c][i], &re, &im);
-        io[c][i] = (re * cs + im * sn) * amp;   // the upper sideband only
+        float x = io[c][i];
+        if (!(fabsf(x) <= 1e6f)) x = 0.f;   // (a stray inf / NaN must not stick in the filters)
+        os[c].up(x, u[c][0], u[c][1]);
       }
+      for (int k = 0; k < 2; k++) {
+        ph += inc;
+        ph -= floor(ph);
+        float cs = (float)cos(kTwoPi * ph), sn = (float)sin(kTwoPi * ph);
+        for (int c = 0; c < 2; c++) {
+          float re, im;
+          h[c].run(u[c][k], &re, &im);
+          u[c][k] = (re * cs - im * sn) * amp;   // the upper sideband only
+        }
+      }
+      for (int c = 0; c < 2; c++) io[c][i] = os[c].down(u[c][0], u[c][1]);
     }
   }
-  void reset() override { h[0].clear(); h[1].clear(); ph = 0; }   // 10.75: (the shift's phase from its start)
+  bool aligns() const override { return true; }
+  void alignDry(float* L, float* R, int n, int which) override { dry.run(L, R, n, which); }
+  // 10.94: the shift's phase starts at 1/8 cycle, as designed (measured: with no shift the level is -2.74 dB, the 90 degree
+  // pair's small error adding in phase - exactly what a start at 1/8 gives; 0 would give -3.01)
+  void reset() override { h[0].clear(); h[1].clear(); os[0].clear(); os[1].clear(); dry.clear(); ph = 0.125; }
+  void retrig() override { ph = 0.125; }
 };
 
 struct FxAmber : FxDsp {   // bucket-brigade ensemble: 2-3 modulated voices from the mono input

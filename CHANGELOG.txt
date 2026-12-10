@@ -1,6 +1,19 @@
 Heist - changelog
 =================
 
+10.94  (10 December 2026)
+
+- Imported presets: a menu value saved just under a step (e.g. 5/6 as 0.83333331) now picks the right item.
+- Bit Crusher reworked to its design: Low Cut / Hi Cut before it, Drive, the crushing curve, the sample rate (twice the
+  Frequency shown) and Bits as designed, then Tone.
+- Ring Mod: Triangle, Sawtooth and Parabola carriers shaped as designed, Pink noise as designed; its waveform is read
+  from imported presets.
+- Frequency Shifter rebuilt as designed: runs at twice the rate, with the design's quadrature filter (so low notes keep
+  some of their mirror image, as designed); its level is 3 dB lower, and its shift starts where designed (the level
+  with no shift is now exact).
+- Ring Mod, Frequency Shifter, Bit Crusher and Dirty DAC on a pad's own effects start their oscillator or clock over on
+  each hit, so their tones play and export the same every time (the noise modes stay random).
+
 10.93  (9 December 2026)
 
 - Distortion effects reworked to their design curves: Driver (the measured model curves, Saturate and Analog Limiting

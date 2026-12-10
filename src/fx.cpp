@@ -851,33 +851,40 @@ struct FxDistortion : FxDsp {
   void reset() override { for (int c = 0; c < 2; c++) zl[c] = zh[c] = zt[c] = zr[c] = 0; }
 };
 
+// 10.94: the Bit Crusher as designed (measured): Low Cut / Hi Cut (simple one-poles, as the Distortion's) before it, Drive
+// (dB), a soft curve (L tanh((|v| / L)^p)^(1 / p), L 1.0011, p 1.338, fitted -31.6 dB), a sample-and-hold at twice the
+// Frequency knob's Hz, Bits as a rounding step of 2^-bits (continuous, 16 .. 1), then Tone (a simple one-pole low pass).
 struct FxBitCrush : FxDsp {
-  Biquad lo, hi;
-  OnePole tone;   // 9.29: a 1-pole low pass
-  float fLo = -1, fHi = -1, fT = -1;
+  float zl[2] = {0, 0}, zh[2] = {0, 0}, zt[2] = {0, 0}, hold[2] = {0, 0};
   double ph = 1;
-  float hold[2] = {0, 0};
   FxBitCrush(double s) { sr = s; }
+  float Coef(float f) const { return (float)(1.0 - exp(-kTwoPi * Min((double)f, sr * 0.49) / sr)); }
   void process(float* L, float* R, int n, const float* p, double) override {
-    if (p[4] != fLo) { fLo = p[4]; lo.set(1, sr, fLo, 0.707); }
-    if (p[1] != fHi) { fHi = p[1]; hi.set(0, sr, fHi, 0.707); }
-    if (p[3] != fT) { fT = p[3]; tone.set(sr, fT); }
+    float aH = Coef(p[1]), aT = Coef(p[3]), aL = Coef(p[4]);
     float drive = p[0] <= -199.f ? 0.f : DbG(p[0]);
-    double rate = Clamp((double)p[2] * 2.0, 40.0, sr) / sr;   // sample-and-hold at twice the frequency
-    float steps = powf(2.f, Clamp(p[5], 1.f, 16.f) - 1);
+    double rate = Min(2.0 * p[2] / sr, 1.0);
+    float q = powf(2.f, Clamp(p[5], 1.f, 16.f));
     float* io[2] = {L, R};
     for (int i = 0; i < n; i++) {
       ph += rate;
-      bool take = ph >= 1;
+      bool take = ph >= 1.0;
       if (take) ph -= floor(ph);
       for (int c = 0; c < 2; c++) {
-        float x = hi.run(lo.run(io[c][i] * drive, c), c);
-        if (take) hold[c] = roundf(Clamp(x, -1.f, 1.f) * steps) / steps;
-        io[c][i] = tone.lp(hold[c], c);
+        float x = io[c][i];
+        if (!(fabsf(x) <= 1e6f)) x = 0.f;
+        zl[c] = Flush(zl[c] + aL * (x - zl[c]));
+        float b = x - zl[c];
+        zh[c] = Flush(zh[c] + aH * (b - zh[c]));
+        float u = fabsf(zh[c] * drive) * (1.f / 1.0011f);
+        float w = copysignf(1.0011f * powf(tanhf(powf(u, 1.338f)), 1.f / 1.338f), zh[c]);
+        if (take) hold[c] = roundf(w * q) / q;
+        zt[c] = Flush(zt[c] + aT * (hold[c] - zt[c]));
+        io[c][i] = zt[c];
       }
     }
   }
-  void reset() override { lo.clear(); hi.clear(); tone.clear(); ph = 1; hold[0] = hold[1] = 0; }   // (10.74: the sample-and-hold from its start)
+  void reset() override { for (int c = 0; c < 2; c++) zl[c] = zh[c] = zt[c] = hold[c] = 0; ph = 1; }
+  void retrig() override { ph = 1; }   // 10.94: (the sampling clock starts over on a hit)
 };
 
 // 10.92: the Channel Compressor as designed (measured, fitted to the reference within about 0.5 dB): a feed-forward

@@ -486,6 +486,7 @@ int FxParamByName(int type, const char* key) {
   if (type == FX_VARIEQ && !strcmp(nk, "mode")) return 0;        // 10.89: presets save the Vari-EQ's type as "Mode"
   if (type == FX_COMB && !strcmp(nk, "mode")) return 3;          // 10.90: and the Comb Filter's Direction (1 = negative)
   if (type == FX_DISTORTION && !strcmp(nk, "mode")) return 3;    // 10.93: and the Distortion's Type
+  if (type == FX_RINGMOD && !strcmp(nk, "type")) return 0;      // 10.94: and the Ring Mod's waveform as "Type"
   return -1;
 }
 // the second time knob of a delay (Sync off: milliseconds)
@@ -546,7 +547,8 @@ void ConvertChain(const XN* ch, const char* scope, int a, int b, Out& o, Vec<XRo
       if (pi == 100) s.trim = Clamp(n, 0.f, 1.f);
       else if (pi == 101) s.mix = Clamp(n, 0.f, 1.f);
       else if (pi == 102) s.level = Clamp(n, 0.f, 1.f);
-      else if (d.p[pi].kind == FK_MENU) s.p[pi] = Clamp(d.p[pi].mn + floorf(n * (d.p[pi].mx - d.p[pi].mn)), Min(d.p[pi].mn, d.p[pi].mx), Max(d.p[pi].mn, d.p[pi].mx));   // (a menu: the item the travel reaches - 0.99999 x 32 is item 31, as designed)
+      else if (d.p[pi].kind == FK_MENU) s.p[pi] = Clamp(d.p[pi].mn + floorf(n * (d.p[pi].mx - d.p[pi].mn) + 1e-4f), Min(d.p[pi].mn, d.p[pi].mx), Max(d.p[pi].mn, d.p[pi].mx));   // (a menu: the item the travel reaches - 0.99999 x 32 is item 31, as designed; 10.94: + 1e-4 so a
+      // value saved as a float just under k / (N - 1), e.g. 5/6 = 0.83333331, is still item k)
       else if (d.p[pi].kind == FK_BOOL) s.p[pi] = n >= 0.5f ? 1.f : 0.f;
       else s.p[pi] = FxFromNorm(d.p[pi], n);
     }

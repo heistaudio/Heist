@@ -684,6 +684,12 @@ void Engine::triggerPad(int pad, float vel01, int gateSamples, const HitMods* mo
     play[np] = loaded[pd.cycle++ % n];
     gain[np++] = 1.f;
   }
+  // 10.94: the pad's own chains hear the hit (a ring modulator's or frequency shifter's oscillator starts over, as designed)
+  if (np > 0) {
+    for (int k = 0; k < FxChain::kSlots; k++) if (FxDsp* d = AtomicLoad(&pd.pfx.s[k].dsp)) d->retrig();
+    for (int j = 0; j < np; j++)
+      for (int k = 0; k < FxChain::kSlots; k++) if (FxDsp* d = AtomicLoad(&pd.layerFx(play[j]).s[k].dsp)) d->retrig();
+  }
   // choke: what this hit cuts off
   for (int i = 0; i < kVoices; i++) {
     Voice& v = voices[i];
