@@ -242,7 +242,8 @@ struct FxShapeDist : FxDsp {
 // 10.93: the Driver as designed (measured, within about -35 dB of the reference's waveform): In Gain, then the model at its
 // Drive - the same measured curves as Shaped Distortion with sqrt 3 more headroom (c T(v / c)), so a model's small-signal
 // gain is the same but it saturates 4.8 dB higher - then Out Gain, Saturate (Analog Overdrive: a measured soft curve to
-// +0.07 dB) and Limit (Analog Limiting: a peak limiter to -1.5 dBFS, instant attack, 14 ms release, both sides together).
+// +0.2 dB) and Limit (Analog Limiting: a limiter to -1.65 dBFS on both sides together; its level is 0.26 x the sample's
+// own peak + 0.74 x a peak follower with a 77 ms release).
 static const int kDrvSatN = 126; static const float kDrvSatTop = 2.5f;
 static const float kDrvSat[kDrvSatN] = {0, 0.019979, 0.039947, 0.059891, 0.079802, 0.099668, 0.11948, 0.13923, 0.1589, 0.17848, 0.19797, 0.21735, 0.23662, 0.25577, 0.27479, 0.29367, 0.31239, 0.33096, 0.34936, 0.3676, 0.38566, 0.40352, 0.4212, 0.43868, 0.45596, 0.473, 0.48985, 0.50646, 0.52286, 0.539, 0.55492, 0.5706, 0.586, 0.60118, 0.61618, 0.63083, 0.64522, 0.65936, 0.67322, 0.68681, 0.70012, 0.71311, 0.72595, 0.73842, 0.75474, 0.7668, 0.77871, 0.79061, 0.80165, 0.81236, 0.82276, 0.83294, 0.84283, 0.85232, 0.86167, 0.87054, 0.87921, 0.88752, 0.89541, 0.90347, 0.9107, 0.91821, 0.92498, 0.93165, 0.93803, 0.94393, 0.94992, 0.95529, 0.96092, 0.96554, 0.9706, 0.97494, 0.97906, 0.98328, 0.9869, 0.9906, 0.99358, 0.99683, 0.99973, 1.0023, 1.0046, 1.0068, 1.0091, 1.0105, 1.0126, 1.0138, 1.0155, 1.0163, 1.0177, 1.0182, 1.0193, 1.0198, 1.0203, 1.0209, 1.0212, 1.0216, 1.0216, 1.0217, 1.022, 1.022, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223};
 struct FxDriver : FxDsp {
@@ -250,11 +251,11 @@ struct FxDriver : FxDsp {
   float env = 0;
   FxDriver(double s) { sr = s; sh.setSr(s); }
   void process(float* L, float* R, int n, const float* p, double) override {
-    const float kC = 1.7320508f, kT = 0.8425f;
+    const float kC = 1.7320508f, kT = 0.8271f;
     int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);
     float drive = Clamp(p[1], 0.f, 1.f), in = DbG(p[2]) * (1.f / kC), out = p[3] <= -199.f ? 0.f : DbG(p[3]) * kC;
     bool sat = p[4] > 0.5f, limit = p[5] > 0.5f;
-    float rel = TimeCoef(sr, 14.3);
+    float rel = TimeCoef(sr, 76.6);
     sh.prepare(model, drive, sr);
     for (int i = 0; i < n; i++) {
       sh.step(model);
@@ -264,7 +265,8 @@ struct FxDriver : FxDsp {
       if (limit) {
         float a = Max(fabsf(w0), fabsf(w1));
         env = a > env ? a : Flush(env + rel * (a - env));
-        if (env > kT) { float g = kT / env; w0 *= g; w1 *= g; }
+        float lv = 0.258f * a + 0.742f * env;
+        if (lv > kT) { float g = kT / lv; w0 *= g; w1 *= g; }
       }
       L[i] = w0;
       R[i] = w1;

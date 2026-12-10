@@ -809,6 +809,11 @@ static inline float DistTab(const float* P, const float* N, float v) {
   const float* T = v >= 0 ? P : N;
   if (!(a < 104.f)) return v != v ? 0.f : copysignf(T[104], v);
   int i = (int)a;
+  if (i == 0) {   // (below the first point: slope 1 up to |v| = 0.02, as the small-signal gain measures, then on to it)
+    const float v1 = 0.05925373f;   // (10^(2.6 / 104) - 1)
+    float u = fabsf(v);
+    return copysignf(u <= 0.02f ? u : 0.02f + (u - 0.02f) * (T[1] - 0.02f) / (v1 - 0.02f), v);
+  }
   return copysignf(T[i] + (a - (float)i) * (T[i + 1] - T[i]), v);
 }
 struct FxDistortion : FxDsp {
@@ -820,7 +825,7 @@ struct FxDistortion : FxDsp {
     float g = DbG(p[1]);   // (Drive's dB, as its knob shows - measured: 0, 11.9, 20.1 ... 49.9 dB small-signal gain)
     float cl = p[2] <= -199.f ? 0.f : DbG(p[2]);
     int type = Clamp((int)lroundf(p[3]), 0, 3);
-    float aR = Coef(3.f);   // (Half-rect: its own 3 Hz DC block)
+    float aR = Coef(2.5f);   // (Half-rect: its own 2.5 Hz DC block)
     float* io[2] = {L, R};
     for (int i = 0; i < n; i++)
       for (int c = 0; c < 2; c++) {
