@@ -794,49 +794,57 @@ static inline float Shape(int algo, float x) {
     default: return x > 0 ? tanhf(x) : 0.f;                                          // half-rect
   }
 }
+// 10.93: the Distortion as designed (measured): Low Cut (a one-pole high pass) and Hi Cut (a one-pole low pass) before the
+// stage, Drive (0 .. +50 dB, as measured on its knob), the Type's curve (tabled on log10(1 + |v|), each side), Tone (a
+// one-pole low pass) after it; Clean adds back what Low Cut / Hi Cut took away, at its level. The one-poles are the simple
+// kind (y += a (x - y)).
+static const float kDistDiodeP[105] = {0, 0.060777, 0.12502, 0.19246, 0.26309, 0.33589, 0.41037, 0.48063, 0.53923, 0.58381, 0.61685, 0.6425, 0.66346, 0.67869, 0.69294, 0.70525, 0.71681, 0.72691, 0.73442, 0.74268, 0.75139, 0.75966, 0.76729, 0.77493, 0.78169, 0.78891, 0.79539, 0.80203, 0.80813, 0.81406, 0.8201, 0.82582, 0.83116, 0.8366, 0.8402, 0.84555, 0.85067, 0.85631, 0.86093, 0.86553, 0.87081, 0.87543, 0.87949, 0.8849, 0.88911, 0.89414, 0.89868, 0.90349, 0.90742, 0.91194, 0.91629, 0.92097, 0.92523, 0.92921, 0.93411, 0.93817, 0.94253, 0.94667, 0.9509, 0.95509, 0.95918, 0.96239, 0.96214, 0.96218, 0.9622, 0.96204, 0.9621, 0.96201, 0.96224, 0.96201, 0.96221, 0.9622, 0.96232, 0.96189, 0.96189, 0.96212, 0.96189, 0.96211, 0.96179, 0.96182, 0.96181, 0.9618, 0.96205, 0.96201, 0.96201, 0.96174, 0.96186, 0.96199, 0.96198, 0.96197, 0.96146, 0.9617, 0.96172, 0.96197, 0.96195, 0.9617, 0.96199, 0.96198, 0.96185, 0.96185, 0.96185, 0.96185, 0.96185, 0.96185, 0.96185};
+static const float kDistDiodeN[105] = {0, 0.059786, 0.12298, 0.18979, 0.25992, 0.33261, 0.40691, 0.47916, 0.54268, 0.59339, 0.62883, 0.65337, 0.67271, 0.68663, 0.69883, 0.71041, 0.72054, 0.73064, 0.73801, 0.74578, 0.75416, 0.76257, 0.76972, 0.77689, 0.78376, 0.79063, 0.79697, 0.80351, 0.80954, 0.8155, 0.82111, 0.8265, 0.8319, 0.83711, 0.84099, 0.84598, 0.85103, 0.85613, 0.86112, 0.86625, 0.87075, 0.87559, 0.88039, 0.88518, 0.88966, 0.8939, 0.89895, 0.90333, 0.90739, 0.91178, 0.91597, 0.92017, 0.92473, 0.9289, 0.93297, 0.93775, 0.94199, 0.94619, 0.95008, 0.95379, 0.95867, 0.96158, 0.9616, 0.96172, 0.9614, 0.96164, 0.96171, 0.96172, 0.96175, 0.96177, 0.96176, 0.9615, 0.96179, 0.96179, 0.96171, 0.96186, 0.96186, 0.96162, 0.9619, 0.96163, 0.96189, 0.96189, 0.96178, 0.96192, 0.96193, 0.96195, 0.96196, 0.96167, 0.9618, 0.96166, 0.96222, 0.96207, 0.96194, 0.9619, 0.96163, 0.96193, 0.96177, 0.96188, 0.96187, 0.96187, 0.96187, 0.96187, 0.96187, 0.96187, 0.96187};
+static const float kDistOtaP[105] = {0, 0.065936, 0.13412, 0.204, 0.27494, 0.34598, 0.41796, 0.48867, 0.55267, 0.61553, 0.67361, 0.72642, 0.77321, 0.81423, 0.84933, 0.87906, 0.90372, 0.92363, 0.93907, 0.94878, 0.9594, 0.96715, 0.97312, 0.97734, 0.98051, 0.98275, 0.98469, 0.98618, 0.98727, 0.98975, 0.99119, 0.99248, 0.99349, 0.99429, 0.99556, 0.9964, 0.99729, 0.9985, 0.99877, 0.99956, 1.0001, 0.99432, 0.99465, 0.99683, 0.99644, 0.99872, 0.99897, 1.001, 0.99947, 1.0002, 1.0003, 1.0017, 1.0021, 1.0022, 1.0035, 1.004, 1.0042, 1.004, 1.0042, 1.0044, 1.0045, 1.0055, 1.0053, 1.0058, 1.006, 1.0059, 1.006, 1.0064, 1.0065, 1.0065, 1.0066, 1.0057, 1.0063, 1.0057, 1.0058, 1.0069, 1.0071, 1.0075, 1.0067, 1.0067, 1.0069, 1.0072, 1.0077, 1.0075, 1.0076, 1.0074, 1.0075, 1.0077, 1.0077, 1.0077, 1.0071, 1.0074, 1.0074, 1.0077, 1.0078, 1.0075, 1.0078, 1.0078, 1.0077, 1.0077, 1.0077, 1.0077, 1.0077, 1.0077, 1.0077};
+static const float kDistOtaN[105] = {0, 0.060079, 0.12306, 0.19147, 0.26079, 0.33217, 0.40584, 0.47884, 0.55374, 0.62425, 0.68969, 0.751, 0.80703, 0.85287, 0.89337, 0.92561, 0.95285, 0.97473, 0.98162, 0.99026, 1.0021, 1.0119, 1.0178, 1.0221, 1.0253, 1.0265, 1.0275, 1.0273, 1.0259, 1.0252, 1.0239, 1.0231, 1.0215, 1.021, 1.0199, 1.0195, 1.0186, 1.0181, 1.0174, 1.0169, 1.0161, 1.0222, 1.0208, 1.0203, 1.0199, 1.0179, 1.0182, 1.0174, 1.016, 1.015, 1.0143, 1.0135, 1.0142, 1.0129, 1.0125, 1.0132, 1.0129, 1.0122, 1.012, 1.011, 1.0117, 1.0113, 1.0112, 1.0111, 1.0104, 1.0106, 1.0103, 1.0101, 1.0098, 1.0097, 1.0097, 1.01, 1.0107, 1.0096, 1.0095, 1.0095, 1.0097, 1.0084, 1.0093, 1.0088, 1.0092, 1.0091, 1.0089, 1.0089, 1.0088, 1.0088, 1.0088, 1.0085, 1.0086, 1.0084, 1.009, 1.0088, 1.0087, 1.0087, 1.0084, 1.0086, 1.0085, 1.0086, 1.0086, 1.0086, 1.0086, 1.0086, 1.0086, 1.0086, 1.0086};
+static const float kDistOpP[105] = {0, 0.062361, 0.12999, 0.20148, 0.27565, 0.35424, 0.44095, 0.53085, 0.62525, 0.72684, 0.83396, 0.94803, 0.99057, 0.99453, 0.99438, 0.99475, 0.99481, 0.99481, 0.99509, 0.99479, 0.99409, 0.9948, 0.9948, 0.99508, 0.99381, 0.99452, 0.99452, 0.99466, 0.9948, 0.99437, 0.99494, 0.9948, 0.99452, 0.99466, 0.99494, 0.9948, 0.9948, 0.99508, 0.99508, 0.9948, 0.9948, 0.99437, 0.99409, 0.9948, 0.9948, 0.99594, 0.99437, 0.99622, 0.99484, 0.99488, 0.9947, 0.99554, 0.99536, 0.99482, 0.99536, 0.99522, 0.99579, 0.99509, 0.99509, 0.99496, 0.9948, 0.99522, 0.99508, 0.99508, 0.99507, 0.99464, 0.99507, 0.99508, 0.99509, 0.99509, 0.9951, 0.99496, 0.99524, 0.99438, 0.99424, 0.99509, 0.99509, 0.99537, 0.99452, 0.99437, 0.99451, 0.99479, 0.99522, 0.99493, 0.99507, 0.99478, 0.99492, 0.99506, 0.99506, 0.99505, 0.99448, 0.99476, 0.99476, 0.99503, 0.99503, 0.99474, 0.99502, 0.99501, 0.99487, 0.99487, 0.99487, 0.99487, 0.99487, 0.99487, 0.99487};
+static const float kDistOpN[105] = {0, 0.062985, 0.13044, 0.20105, 0.2756, 0.35554, 0.43908, 0.5298, 0.6266, 0.7277, 0.83445, 0.94792, 0.99142, 0.99453, 0.99453, 0.99509, 0.99481, 0.9948, 0.9948, 0.99437, 0.99508, 0.99494, 0.99409, 0.99395, 0.99395, 0.99536, 0.9947, 0.99423, 0.99451, 0.99423, 0.9948, 0.99451, 0.99423, 0.9948, 0.99451, 0.99451, 0.9948, 0.99479, 0.99508, 0.99508, 0.99479, 0.99352, 0.9948, 0.99437, 0.99664, 0.99508, 0.99475, 0.99593, 0.99493, 0.99508, 0.99494, 0.99437, 0.99565, 0.99423, 0.99479, 0.99475, 0.99508, 0.99508, 0.9948, 0.99451, 0.99508, 0.99479, 0.99506, 0.99507, 0.99479, 0.99507, 0.99507, 0.99508, 0.99508, 0.99509, 0.99509, 0.99438, 0.99537, 0.99466, 0.9948, 0.99508, 0.99537, 0.99423, 0.99522, 0.99479, 0.99522, 0.99522, 0.99507, 0.99507, 0.99507, 0.99506, 0.99506, 0.99477, 0.99491, 0.99477, 0.99533, 0.99519, 0.99504, 0.99504, 0.99475, 0.99503, 0.99488, 0.99502, 0.99501, 0.99501, 0.99501, 0.99501, 0.99501, 0.99501, 0.99501};
+static inline float DistTab(const float* P, const float* N, float v) {
+  float a = log10f(1.f + fabsf(v)) * (104.f / 2.6f);
+  const float* T = v >= 0 ? P : N;
+  if (!(a < 104.f)) return v != v ? 0.f : copysignf(T[104], v);
+  int i = (int)a;
+  return copysignf(T[i] + (a - (float)i) * (T[i + 1] - T[i]), v);
+}
 struct FxDistortion : FxDsp {
-  Biquad lo, hi;
-  OnePole tone;   // 9.29: a 1-pole low pass
-  float fLo = -1, fHi = -1, fT = -1;
+  float zl[2] = {0, 0}, zh[2] = {0, 0}, zt[2] = {0, 0}, zr[2] = {0, 0};
   FxDistortion(double s) { sr = s; }
-  void process(float* L, float* R, int n, const float* p, double tempo) override {
-    // 10.72: Low Cut / Hi Cut moved by their knobs glide over the block in 32-sample steps (a jump clicked)
-    if ((p[4] != fLo || p[5] != fHi) && fLo > 0 && n > 32) {
-      float a0 = fLo, b0 = fHi, q[kFxParams];
-      memcpy(q, p, sizeof q);
-      for (int o = 0; o < n; o += 32) {
-        float t = (float)Min(n, o + 32) / n;
-        q[4] = a0 * powf(p[4] / a0, t); q[5] = b0 * powf(p[5] / b0, t);
-        process(L + o, R + o, Min(32, n - o), q, tempo);
-      }
-      return;
-    }
-    if (p[4] != fLo) { fLo = p[4]; lo.set(1, sr, fLo, 0.707); }
-    if (p[5] != fHi) { fHi = p[5]; hi.set(0, sr, fHi, 0.707); }
-    if (p[0] != fT) { fT = p[0]; tone.set(sr, fT); }
-    float drive = DbG(p[1]), clean = p[2] <= -199.f ? 0.f : DbG(p[2]);
-    int algo = Clamp((int)lroundf(p[3]), 0, 3);
-    float comp = 1.f / Max(1.f, sqrtf(drive));
+  float Coef(float f) const { return (float)(1.0 - exp(-kTwoPi * f / sr)); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    float aT = Coef(p[0]), aH = Coef(p[5]), aL = Coef(p[4]);   // (the knobs' Hz, 20 .. 18000 on a log travel - as measured)
+    float g = DbG(p[1]);   // (Drive's dB, as its knob shows - measured: 0, 11.9, 20.1 ... 49.9 dB small-signal gain)
+    float cl = p[2] <= -199.f ? 0.f : DbG(p[2]);
+    int type = Clamp((int)lroundf(p[3]), 0, 3);
+    float aR = Coef(3.f);   // (Half-rect: its own 3 Hz DC block)
     float* io[2] = {L, R};
     for (int i = 0; i < n; i++)
       for (int c = 0; c < 2; c++) {
         float x = io[c][i];
-        float b = x;   // (9.55: Low Cut at 20 Hz / Hi Cut at 18 kHz are off, as designed flat response at its defaults)
-        // (10.72: both always run, so one switched back in by its knob has no stale state - it clicked)
-        float bl = lo.run(b, c);
-        if (fLo > 20.5f) b = bl;
-        float bh = hi.run(b, c);
-        if (fHi < 17990.f) b = bh;
-        float y;
-        if (algo == 0) {   // 9.55 (fitted to the design at 0 dB Drive: H2 -48, H3 -37, H5 -51 dB on a -6 dBFS sine): a
-                           // gentler, nearly symmetric diode
-          float u = b * drive * 0.3513f;
-          y = (u >= 0 ? 1.f - expf(-u) : -(1.f - expf(u * 1.1816f)) / 1.1816f) * (1.f / 0.3513f) * Max(comp, 0.25f);
-        } else y = Shape(algo, b * drive) * Max(comp, 0.25f) * 1.2f;
-        io[c][i] = tone.lp(y, c) + clean * (x - b);   // Clean: what Low Cut / Hi Cut took away
+        if (!(fabsf(x) <= 1e6f)) x = 0.f;   // (a stray inf / NaN must not stick in a filter)
+        zl[c] = Flush(zl[c] + aL * (x - zl[c]));
+        float b = x - zl[c];                               // Low Cut
+        zh[c] = Flush(zh[c] + aH * (b - zh[c]));           // Hi Cut
+        float v = zh[c] * g, w;
+        switch (type) {
+          case 0: w = DistTab(kDistDiodeP, kDistDiodeN, v); break;
+          case 1: w = DistTab(kDistOtaP, kDistOtaN, v); break;
+          case 2: w = DistTab(kDistOpP, kDistOpN, v); break;
+          default: {
+            float r = v > 0 ? 1.1f * DistTab(kDistOpP, kDistOpN, v) : Max(v, -0.01f);   // (Half-rect: the Op-amp's half x 1.1; below 0 it stops at -0.01)
+            zr[c] = Flush(zr[c] + aR * (r - zr[c]));
+            w = r - zr[c];
+          }
+        }
+        zt[c] = Flush(zt[c] + aT * (w - zt[c]));           // Tone
+        io[c][i] = zt[c] + cl * (x - zh[c]);              // Clean: what Low Cut / Hi Cut took away
       }
   }
-  void reset() override { lo.clear(); hi.clear(); tone.clear(); fLo = fHi = fT = -1; }   // 10.75: (no glide from the last settings)
+  void reset() override { for (int c = 0; c < 2; c++) zl[c] = zh[c] = zt[c] = zr[c] = 0; }
 };
 
 struct FxBitCrush : FxDsp {
@@ -1292,11 +1300,6 @@ const float* FxDspUnits(int type, const float* in, float* out) {
     case FX_COMB: copy(); out[1] = Clamp(StHz(in[1]), 5.f, 28160.f); return out;
     case FX_FREQSHIFT: copy(); out[0] = 440.f * (powf(2.f, in[0] / 12.f) - 1.f); out[1] = DbG(in[1]); return out;
     case FX_SHAPEDIST: return in;   // (9.78: the device takes Drive, Post Freq and Restore as 0 .. 1, as designed knobs)
-    case FX_MAUL:
-      copy();
-      out[1] = 20.f * powf(100.f, Clamp(in[1], 0.f, 1.f)); out[3] = Clamp(in[3], 0.f, 1.f) * 48.f;
-      out[5] = 500.f * powf(36.f, Clamp(in[5], 0.f, 1.f)); out[7] = Clamp(in[7], 0.f, 1.f) * 48.f;
-      return out;
     case FX_FMORPH: copy(); out[0] = 20.f * powf(1000.f, Clamp(in[0], 0.f, 1.f)); return out;
     case FX_GATE: copy(); out[4] = in[4] > 0.5f ? 6.f : 0.f; return out;
     case FX_PHASEMOD: copy(); out[1] = Clamp(in[1] - 1, 0.f, 3.f); return out;   // (Stack 1 .. 4, smooth)

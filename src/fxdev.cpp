@@ -239,63 +239,72 @@ struct FxShapeDist : FxDsp {
   void reset() override { sh.clear(); post.clear(); rest.clear(); }
 };
 
+// 10.93: the Driver as designed (measured, within about -35 dB of the reference's waveform): In Gain, then the model at its
+// Drive - the same measured curves as Shaped Distortion with sqrt 3 more headroom (c T(v / c)), so a model's small-signal
+// gain is the same but it saturates 4.8 dB higher - then Out Gain, Saturate (Analog Overdrive: a measured soft curve to
+// +0.07 dB) and Limit (Analog Limiting: a peak limiter to -1.5 dBFS, instant attack, 14 ms release, both sides together).
+static const int kDrvSatN = 126; static const float kDrvSatTop = 2.5f;
+static const float kDrvSat[kDrvSatN] = {0, 0.019979, 0.039947, 0.059891, 0.079802, 0.099668, 0.11948, 0.13923, 0.1589, 0.17848, 0.19797, 0.21735, 0.23662, 0.25577, 0.27479, 0.29367, 0.31239, 0.33096, 0.34936, 0.3676, 0.38566, 0.40352, 0.4212, 0.43868, 0.45596, 0.473, 0.48985, 0.50646, 0.52286, 0.539, 0.55492, 0.5706, 0.586, 0.60118, 0.61618, 0.63083, 0.64522, 0.65936, 0.67322, 0.68681, 0.70012, 0.71311, 0.72595, 0.73842, 0.75474, 0.7668, 0.77871, 0.79061, 0.80165, 0.81236, 0.82276, 0.83294, 0.84283, 0.85232, 0.86167, 0.87054, 0.87921, 0.88752, 0.89541, 0.90347, 0.9107, 0.91821, 0.92498, 0.93165, 0.93803, 0.94393, 0.94992, 0.95529, 0.96092, 0.96554, 0.9706, 0.97494, 0.97906, 0.98328, 0.9869, 0.9906, 0.99358, 0.99683, 0.99973, 1.0023, 1.0046, 1.0068, 1.0091, 1.0105, 1.0126, 1.0138, 1.0155, 1.0163, 1.0177, 1.0182, 1.0193, 1.0198, 1.0203, 1.0209, 1.0212, 1.0216, 1.0216, 1.0217, 1.022, 1.022, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223, 1.0223};
 struct FxDriver : FxDsp {
-  Shaper sh;
-  OnePole pre, post;
-  EnvF lim;
-  float lg = 1;
-  FxDriver(double s) { sr = s; pre.set(s, 720); post.set(s, 5200); lim.set(s, 0.5, 120); sh.setSr(s); }
+  RefShaper sh;
+  float env = 0;
+  FxDriver(double s) { sr = s; sh.setSr(s); }
   void process(float* L, float* R, int n, const float* p, double) override {
-    int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);   // (9.76: the design's full model list)
-    float drive = DbG(40.f * Clamp(p[1], 0.f, 1.f)), in = DbG(p[2]), out = p[3] <= -199.f ? 0.f : DbG(p[3]);
+    const float kC = 1.7320508f, kT = 0.8425f;
+    int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);
+    float drive = Clamp(p[1], 0.f, 1.f), in = DbG(p[2]) * (1.f / kC), out = p[3] <= -199.f ? 0.f : DbG(p[3]) * kC;
     bool sat = p[4] > 0.5f, limit = p[5] > 0.5f;
-    float comp = 1.f / sqrtf(Max(1.f, drive * 0.5f));
-    float lr = TimeCoef(sr, 1.0);
-    float* io[2] = {L, R};
+    float rel = TimeCoef(sr, 14.3);
+    sh.prepare(model, drive, sr);
     for (int i = 0; i < n; i++) {
-      float y[2];
-      for (int c = 0; c < 2; c++) {
-        float x = io[c][i] * in;
-        float v = 0.45f * x + pre.hp(x, c) * 1.1f;   // the pedal's mid push before the clipper
-        y[c] = post.lp(sh.run(model, v * drive, c, drive), c) * comp * 1.6f;
-        if (sat) y[c] = Saturate(y[c]);
+      sh.step(model);
+      float x0 = fabsf(L[i]) <= 1e6f ? L[i] : 0.f, x1 = fabsf(R[i]) <= 1e6f ? R[i] : 0.f;   // (a stray inf / NaN must not stick)
+      float w0 = sh.run(model, x0 * in, 0) * out, w1 = sh.run(model, x1 * in, 1) * out;
+      if (sat) { w0 = ShOddTab(kDrvSat, kDrvSatN, kDrvSatTop, w0); w1 = ShOddTab(kDrvSat, kDrvSatN, kDrvSatTop, w1); }
+      if (limit) {
+        float a = Max(fabsf(w0), fabsf(w1));
+        env = a > env ? a : Flush(env + rel * (a - env));
+        if (env > kT) { float g = kT / env; w0 *= g; w1 *= g; }
       }
-      if (limit) {   // a soft limiter on the output (very fast transients still get through)
-        float e = lim.run(Max(fabsf(y[0]), fabsf(y[1])));
-        float t = e > 0.89f ? 0.89f / e : 1.f;
-        lg += (t < lg ? 0.5f : lr) * (t - lg);
-        y[0] *= lg; y[1] *= lg;
-      }
-      L[i] = y[0] * out;
-      R[i] = y[1] * out;
+      L[i] = w0;
+      R[i] = w1;
     }
   }
-  void reset() override { sh.clear(); pre.clear(); post.clear(); lim.e = 0; lg = 1; }
+  void reset() override { sh.clear(); env = 0; }
 };
 
-struct FxMaul : FxDsp {   // two distorted bands; between them the signal passes through dry
-  Svf lo, hi, loN, hiN;
-  Shaper shL, shH;
-  float k[4] = {-1, -1, -1, -1};
+// 10.93: Maul as designed (measured): two bands summed at half level. Low: a 2-pole low pass (RBJ; 20 Hz .. 20 kHz on
+// Freq Low, 1 / Q = sqrt 2 (1 - 5/6 Rez Low)); High: a 2-pole high pass (20 Hz .. 20 kHz on Freq High, Q 0.707 - Rez High
+// changes nothing, as designed). Each band then goes through the model at its Drive (as the Driver: c T(v / c), c =
+// sqrt 3) and its Gain.
+struct FxMaul : FxDsp {
+  RefShaper shL, shH;
+  Biquad lo, hi;
+  float k[3] = {-1, -1, -1};
   FxMaul(double s) { sr = s; shL.setSr(s); shH.setSr(s); }
   void process(float* L, float* R, int n, const float* p, double) override {
+    const float kC = 1.7320508f;
     int model = Clamp((int)lroundf(p[0]), 0, SH_COUNT - 1);
-    if (p[1] != k[0] || p[2] != k[1]) { k[0] = p[1]; k[1] = p[2]; lo.set(sr, p[1], 1.414 - 1.36 * Clamp(p[2], 0.f, 1.f)); loN.set(sr, p[1], 1.414); }
-    if (p[5] != k[2] || p[6] != k[3]) { k[2] = p[5]; k[3] = p[6]; hi.set(sr, p[5], 1.414 - 1.36 * Clamp(p[6], 0.f, 1.f)); hiN.set(sr, p[5], 1.414); }
-    float dl = DbG(p[3]), gl = p[4] <= -199.f ? 0.f : DbG(p[4]), dh = DbG(p[7]), gh = p[8] <= -199.f ? 0.f : DbG(p[8]);
+    if (p[1] != k[0] || p[2] != k[1]) {
+      k[0] = p[1]; k[1] = p[2];
+      lo.set(0, sr, 0.9965 * 20.0 * pow(1000.0, Clamp(p[1], 0.f, 1.f)), 1.0 / (1.4142135623730951 * (1.0 - Clamp(p[2], 0.f, 1.f) * 5.0 / 6.0)));
+    }
+    if (p[5] != k[2]) { k[2] = p[5]; hi.set(1, sr, 20.0 * pow(1000.0, Clamp(p[5], 0.f, 1.f)), 0.7071067811865476); }
+    float gl = p[4] <= -199.f ? 0.f : 0.5f * kC * DbG(p[4]), gh = p[8] <= -199.f ? 0.f : 0.5f * kC * DbG(p[8]);
+    shL.prepare(model, Clamp(p[3], 0.f, 1.f), sr);
+    shH.prepare(model, Clamp(p[7], 0.f, 1.f), sr);
     float* io[2] = {L, R};
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+      shL.step(model); shH.step(model);
       for (int c = 0; c < 2; c++) {
-        float x = io[c][i], lp, bp, hp, nl, nb, nh, d1, d2;
-        lo.run(x, c, &lp, &bp, &d1);
-        hi.run(x, c, &d2, &nb, &hp);
-        loN.run(x, c, &nl, &nb, &d1);
-        hiN.run(x, c, &d2, &nb, &nh);
-        float mid = x - nl - nh;
-        io[c][i] = mid + gl * shL.run(model, lp * dl, c, dl) + gh * shH.run(model, hp * dh, c, dh);
+        float x = io[c][i];
+        if (!(fabsf(x) <= 1e6f)) x = 0.f;   // (a stray inf / NaN must not stick in a filter)
+        float a = shL.run(model, lo.run(x, c) * (1.f / kC), c), b = shH.run(model, hi.run(x, c) * (1.f / kC), c);   // (filters first)
+        io[c][i] = gl * a + gh * b;
       }
+    }
   }
-  void reset() override { lo.clear(); hi.clear(); loN.clear(); hiN.clear(); shL.clear(); shH.clear(); }
+  void reset() override { shL.clear(); shH.clear(); lo.clear(); hi.clear(); k[0] = k[1] = k[2] = -1; }
 };
 
 // Ring Mod (9.78, measured): Drive is a gain into a soft clip (half scale at its top), times the

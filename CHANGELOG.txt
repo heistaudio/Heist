@@ -1,6 +1,14 @@
 Heist - changelog
 =================
 
+10.93  (9 December 2026)
+
+- Distortion effects reworked to their design curves: Driver (the measured model curves, Saturate and Analog Limiting
+  as designed), Maul (its low and high band filters and per-band drive as designed), Distortion (Low Cut / Hi Cut / Tone,
+  Drive, the four Types and Clean as designed). Shaped Distortion checked - unchanged.
+- Noise Gate: Hysteresis kept for presets but changes nothing, as designed.
+- Distortion's Type read from imported presets.
+
 10.92  (9 December 2026)
 
 - Dynamics reworked to their design curves: Limiter (a clean clipper, Hardness from soft to hard), Channel, Bus and VCA

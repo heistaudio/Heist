@@ -485,6 +485,7 @@ int FxParamByName(int type, const char* key) {
   if (type == FX_BLOOM && !strcmp(nk, "direction")) return 6;   // (its Rev button: the delay plays backwards)
   if (type == FX_VARIEQ && !strcmp(nk, "mode")) return 0;        // 10.89: presets save the Vari-EQ's type as "Mode"
   if (type == FX_COMB && !strcmp(nk, "mode")) return 3;          // 10.90: and the Comb Filter's Direction (1 = negative)
+  if (type == FX_DISTORTION && !strcmp(nk, "mode")) return 3;    // 10.93: and the Distortion's Type
   return -1;
 }
 // the second time knob of a delay (Sync off: milliseconds)
