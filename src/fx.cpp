@@ -256,7 +256,7 @@ static const FxDef kDefs[FX_TYPES] = {
       {"Threshold", "Threshold", FK_DB, -95, 0, -40.06f, false, nullptr, 145, 50, 50, FC_TABLE, kTab_NoiseGate_1},
       {"Hold", "Hold", FK_MS, 0.1f, 1000, 0.1f, false, nullptr, 207, 50, 50},
       {"LPF", "LPF", FK_PCT, 0, 1, 1, false, nullptr, 82, 118, 50},
-      {"Hysteresis", "Hysteresis", FK_STEP, 0, 1, 0, false, "off|on", 145, 118, 50},   // (10.92: off to start - none was measurable in the design)
+      {"Hysteresis", "Hysteresis", FK_STEP, 0, 1, 0, false, "off|on", 145, 118, 50},   // (10.93: kept for presets; no effect, as designed)
       {"Release", "Release", FK_MS, 1, 10000, 100, false, nullptr, 207, 118, 50}},
      250, 0},
     {"Limiter", 3,
@@ -905,8 +905,8 @@ struct FxComp : FxDsp {
 
 // 10.92: the Noise Gate as designed (measured): it opens while the signal's peaks reach the threshold - the knob's
 // Threshold reads -95 .. 0 dB, but the level it opens at is (measured, sine peaks) -38.6 dB at 0, -22.5 at 0.05, -18.5 at
-// 0.1, -13.5 at 0.2, -9.5 at 0.3, -5.5 at 0.5, -2.5 at 0.7, -0.5 at 0.9 and +0.5 at the top; Hysteresis (on: 6 dB)
-// closes it that much lower. The gain glides open with 0.169 x Attack and shut with 0.236 x Release (as time constants),
+// 0.1, -13.5 at 0.2, -9.5 at 0.3, -5.5 at 0.5, -2.5 at 0.7, -0.5 at 0.9 and +0.5 at the top; Hysteresis changes
+// nothing (as designed: every value measured gives the same output, sample for sample). The gain glides open with 0.169 x Attack and shut with 0.236 x Release (as time constants),
 // after Hold x 5.44; LPF sets how far it shuts: the closed gain is 1 - LPF (at 100 % silence).
 struct FxGateDsp : FxDsp {
   float g = 0;
@@ -923,7 +923,7 @@ struct FxGateDsp : FxDsp {
   }
   static float KnobOf(float shownDb);   // (the Threshold knob's travel, back from its shown dB)
   void process(float* L, float* R, int n, const float* p, double) override {
-    float thO = DbG(OpenDb(KnobOf(p[1]))), thC = thO * DbG(-p[4]);
+    float thO = DbG(OpenDb(KnobOf(p[1]))), thC = thO;   // (Hysteresis p[4]: no effect, as designed)
     float at = TimeCoef(sr, p[0] * 0.1693), rt = TimeCoef(sr, p[5] * 0.2359);
     int hold = (int)(p[2] * 5.44 * 0.001 * sr);
     float floorG = 1.f - Clamp(p[3], 0.f, 1.f);
