@@ -1565,7 +1565,7 @@ struct FxChorus : FxDsp {
 // 10.98 (as designed, measured): 2 or 3 voices read from one "bucket-brigade" line. The line's input is a 2-pole low
 // pass of the input plus the fed-back output (feedback on the 1977 / 1985 / 1986 settings); a 4.5 Hz high pass on the
 // output (inside the loop). Each voice's delay follows its own fixed path in time x Speed (the same on every hit);
-// Bright opens the low pass (x 2.47). Spread pans the first voice left and the second right (linear). Linear at all
+// Bright (on from 0.5) switches to one wider low pass. Spread pans the first voice left and the second right (linear). Linear at all
 // levels (no compander). Wet only.
 struct FxAmber : FxDsp {
   struct Mode { int nv; float c[3], g[3], lp, q, fb; };
@@ -1614,7 +1614,8 @@ struct FxAmber : FxDsp {
   }
   void setLp(int m, bool bright) {
     const Mode& md = M(m);
-    double f = md.lp * (bright ? 2.47 : 1.0), w = kTwoPi * Min(f, sr * 0.45) / sr, al = sin(w) / (2 * md.q), c = cos(w), a0 = 1 + al;
+    // Bright on: one wider low pass for every mode (7.27 kHz, Q .42)
+    double f = bright ? 7271.0 : md.lp, q = bright ? 0.422 : md.q, w = kTwoPi * Min(f, sr * 0.45) / sr, al = sin(w) / (2 * q), c = cos(w), a0 = 1 + al;
     b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
   }
   // the voices' offsets (samples @ 44.1k) at a point of the path; Speed 0 on 1985 / 1986: none (the voices at their centres)
@@ -1631,7 +1632,7 @@ struct FxAmber : FxDsp {
     }
   }
   void process(float* L, float* R, int n, const float* p, double) override {
-    const int m = Clamp((int)lroundf(p[0]), 0, 5), br = p[3] > 0.5f ? 1 : 0;
+    const int m = Clamp((int)lroundf(p[0]), 0, 5), br = p[3] >= 0.5f ? 1 : 0;
     if (m != curMode || br != curBright) { setLp(m, br != 0); curMode = m; curBright = br; }
     const Mode& md = M(m);
     const double speed = Clamp(p[1], 0.f, 1.f), spread = Clamp(p[2], 0.f, 1.f), k = sr / 44100.0, dt = speed / sr;
