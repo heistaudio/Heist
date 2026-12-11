@@ -1361,6 +1361,180 @@ struct FxFreqShift : FxDsp {
   void retrig() override { ph = 0.125; }
 };
 
+// 10.97 (as designed, measured): Phaser = Drive (a gain, then a soft limit: 4.086 erf(0.886 x / 4.086)) into a chain of
+// 2 / 4 / 6 / 8 first-order all-pass sections (one corner for all), its sign by Mode (+ / -), with feedback from the
+// output a sample later (loop gain 1.0027 Resonance^(1/4), the fed-back signal itself limited: 1.15 tanh(y / 1.15);
+// at the very top of Resonance it rises past 1 and the phaser rings on by itself, as designed). The sections' corner
+// follows Pitch at 6.2 octaves over the knob (a little more at both ends), each Mode its own offset (measured; each Mode puts its notch, with the dry
+// signal, in about the same place); P2+ runs at twice the slope from far below. The sweep raises the corner by up to
+// x (1 + Depth), on a raised cosine at the Frequency shown that starts from its top on every hit (at 0 Hz it stays
+// at the top). (At full Mix it is the all-pass alone: the notches come with the dry signal, or from Resonance.)
+struct FxPhaser8 : FxDsp {
+  double st[2][8] = {}, yp[2] = {}, yq[2] = {}, dcb[2] = {}, t = 0, ca = 0;
+  bool fresh = true;
+  FxPhaser8(double s) { sr = s; }
+  void retrig() override { t = 0; }
+  static double Coef(double fc, double sr) { double k = tan(3.141592653589793 * Clamp(fc, 1.0, sr * 0.49) / sr); return (k - 1) / (k + 1); }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    const int mode = Clamp((int)lroundf(p[1]), 0, 7), N = 2 + 2 * (mode / 2);
+    const double sg = (mode & 1) ? -1 : 1, hz = Clamp(p[2], 0.f, 5.f), dep = Clamp(p[3], 0.f, 1.f);
+    const double drive = p[4] <= -99.f ? 0.0 : pow(10.0, p[4] / 20.0), res = Clamp(p[5], 0.f, 1.f);
+    static const double kL[8] = {0, -4.9546, -4.9735, -3.6919, -4.1860, -3.0724, -3.7263, -2.6533};   // (log2 tan(pi fc / 44.1k) at the knob's middle)
+    const double P = Clamp(p[0], -36.f, 36.f) / 72.0 + 0.5;
+    const double lx = mode == 0 ? -4.95 + 11.6 * (P - 1) : kL[mode] + 6.1852 * (P - 0.5) + 0.4154 * (P - 0.5) * (P - 0.5);
+    const double base = 44100.0 / 3.141592653589793 * atan(pow(2.0, lx));   // (Hz)
+    double k = 1.0027 * pow(res, 0.25);
+    if (res > 0.97) k += 0.097 * (res - 0.97) / 0.03 * (res - 0.97) / 0.03;   // (the top of the knob: it rings on)
+    const double k1 = Min(k, 0.99), k2 = k - k1, kdc = 1 - exp(-kTwoPi * 3.0 / sr);
+    float* io[2] = {L, R};
+    const int blk = 16;
+    for (int i0 = 0; i0 < n; i0 += blk) {
+      const int m = Min(blk, n - i0);
+      double lfo = 0.5 * (1 + cos(kTwoPi * hz * (t + 0.5 * m / sr)));
+      double a = Coef(base * (1 + dep * lfo), sr);
+      if (fresh) { ca = a; fresh = false; }
+      for (int ch = 0; ch < 2; ch++) {
+        double aa = ca;
+        const double da = (a - ca) / m;
+        for (int i = 0; i < m; i++) {
+          aa += da;
+          double x = io[ch][i0 + i] * drive;
+          dcb[ch] += (yp[ch] - dcb[ch]) * kdc;
+          const double yf = yp[ch] - dcb[ch], ya = 0.5 * (yf + yq[ch] - dcb[ch]);
+          yq[ch] = yp[ch];
+          // (above a loop gain of 0.99 the extra is taken from the signal averaged over 2 samples: it rings at the
+          //  sections' own place, not at DC or Nyquist, as designed)
+          double u = 4.086 * erf(0.8862 * x / 4.086) + (k > 0 ? k * 1.15 * tanh((k1 * yf + k2 * ya) / k / 1.15) : 0.0);
+          for (int s2 = 0; s2 < N; s2++) { double o = aa * u + st[ch][s2]; st[ch][s2] = u - aa * o; u = o; }
+          yp[ch] = sg * u;
+          io[ch][i0 + i] = (float)(0.988 * yp[ch]);
+        }
+      }
+      ca = a;
+      t += m / sr;
+    }
+    for (int ch = 0; ch < 2; ch++) { yp[ch] = Flush(yp[ch]); yq[ch] = Flush(yq[ch]); dcb[ch] = Flush(dcb[ch]); for (int s2 = 0; s2 < 8; s2++) st[ch][s2] = Flush(st[ch][s2]); }
+  }
+  void reset() override { memset(st, 0, sizeof(st)); yp[0] = yp[1] = yq[0] = yq[1] = dcb[0] = dcb[1] = 0; t = 0; fresh = true; }
+};
+
+// 10.97 (as designed, measured): Flanger = dry + 2 swept voices (the second Phase later on the same sine), each its own
+// delay with feedback (loop gain = sqrt(Feedback)); output = a dry + a (1 + loop gain) x the voices, a falling with
+// Feedback (measured). Delay (ms) = e(t) x (Position + 9.18 Depth + 34.3 Depth (1 + sin)): the sine runs at the
+// Frequency shown and restarts on every hit, and e(t) = 1 - exp(-t Hz / 0.0875) eases the sweep in (so at 0 Hz there is
+// no delay at all). Past 48.5 ms the delay wraps round. Spread pans voice 1 left and voice 2 right (linear).
+// (Mode: no measurable effect in the design.)
+struct FxFlanger : FxDsp {
+  DelayLine dl[2];
+  double t = 0;
+  FxFlanger(double s) { sr = s; dl[0].init((int)(s * 0.06)); dl[1].init((int)(s * 0.06)); }
+  static float DryGain(float fb) {   // (measured at Feedback 0, .25, .5, .75, .9, 1)
+    static const float kF[6] = {0, 0.25f, 0.5f, 0.75f, 0.9f, 1}, kG[6] = {1, 0.744f, 0.595f, 0.441f, 0.330f, 0.273f};
+    int j = 1;
+    while (j < 5 && kF[j] < fb) j++;
+    float w = Clamp((fb - kF[j - 1]) / (kF[j] - kF[j - 1]), 0.f, 1.f);
+    return 0.469f * (kG[j - 1] + w * (kG[j] - kG[j - 1]));
+  }
+  float z0[2][2] = {};
+  double dc[2] = {};   // (a slow DC blocker in each swept loop: nothing builds up at full Feedback)
+  static float StillGain(float fb) {   // (at 0 Hz: measured at Feedback 0, .1, .25, .5, .75, .9, 1)
+    static const float kF[7] = {0, 0.1f, 0.25f, 0.5f, 0.75f, 0.9f, 1}, kG[7] = {0.94f, 0.80f, 0.70f, 0.56f, 0.41f, 0.31f, 0.30f};
+    int j = 1;
+    while (j < 6 && kF[j] < fb) j++;
+    float w = Clamp((fb - kF[j - 1]) / (kF[j] - kF[j - 1]), 0.f, 1.f);
+    return kG[j - 1] + w * (kG[j] - kG[j - 1]);
+  }
+  void retrig() override { t = 0; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (p[0] <= 0) {   // (at 0 Hz the design's sweep never starts: what is left is a 2-sample loop with the Feedback)
+      const float k = Min(sqrtf(Clamp(p[1], 0.f, 1.f)), 0.996f), c = StillGain(Clamp(p[1], 0.f, 1.f));   // (at full Feedback the loop still dies away, as designed)
+      float* io[2] = {L, R};
+      for (int ch = 0; ch < 2; ch++)
+        for (int i = 0; i < n; i++) {
+          float x = io[ch][i];
+          dl[ch].push(Flush(x));   // (kept fed, so a move away from 0 Hz starts clean)
+          float z = x + k * z0[ch][1];
+          z0[ch][1] = z0[ch][0]; z0[ch][0] = Flush(z);
+          io[ch][i] = c * z;
+        }
+      t += n / sr;
+      return;
+    }
+    const double hz = Clamp(p[0], 0.f, 5.f), fb = Clamp(p[1], 0.f, 1.f), dep = Clamp(p[2], 0.f, 1.f), ph2 = Clamp(p[3], 0.f, 360.f) / 360.0;
+    const float spr = Clamp(p[4], 0.f, 1.f);
+    const double pos = Clamp(p[5], 0.f, 10.f), ms = sr * 0.001, top = 48.5 * ms, k = Min(sqrt(fb), 0.996), ke = hz / 0.0875;
+    const float a = DryGain((float)fb), b = a * (float)(1 + k), own = 0.5f * (1 + spr), oth = 0.5f * (1 - spr);
+    const double ph0 = 0.137 + hz * 0.0175, kdc = 1 - exp(-kTwoPi * 3.0 / sr);
+    z0[0][0] = z0[0][1] = z0[1][0] = z0[1][1] = 0;   // (the sine's place at the start of a hit, in cycles, measured)
+    for (int i = 0; i < n; i++) {
+      double e = ke > 0 ? 1 - exp(-t * ke) : 0;
+      double w[2];
+      for (int v = 0; v < 2; v++) {
+        double d = e * (pos + 9.18 * dep + 34.3 * dep * (1 + sin(kTwoPi * (hz * t + ph0 + (v ? ph2 : 0))))) * ms;
+        if (d >= top) d -= top * floor(d / top);
+        float x = v ? R[i] : L[i];
+        w[v] = d >= 1 ? dl[v].at(d) : (1 - d) * x + d * dl[v].at(1.0);   // (read before this sample goes in)
+        dc[v] += (w[v] - dc[v]) * kdc;
+        dl[v].push(Flush((float)(x + k * (w[v] - dc[v]))));
+      }
+      float xl = L[i], xr = R[i];
+      L[i] = a * xl + b * (float)(own * w[0] + oth * w[1]);
+      R[i] = a * xr + b * (float)(oth * w[0] + own * w[1]);
+      t += 1.0 / sr;
+    }
+  }
+  void reset() override { dl[0].clear(); dl[1].clear(); t = 0; memset(z0, 0, sizeof(z0)); dc[0] = dc[1] = 0; }
+};
+
+// 10.97 (as designed, measured): Chorus = the dry signal at half level plus 4 voices at a quarter each, from one delay line
+// centred on 30.57 ms. Each voice sits at its own random offset (new on every hit, gliding there over ~0.13 s; the first
+// hit starts from the centre) and moves on a sine at the Frequency shown, its own random phase; both grow with Depth^2.75
+// (offsets 51.7 ms, sines 36.1 ms x Depth^2.75 - so the low half of the knob is subtle). A delay past 0 or 48.5 ms wraps
+// round to the other end (so deep settings scatter the voices over the whole 0 .. 48.5 ms).
+// Spread pans the voices to -1, -1/2, +1/2, +1 x Spread (linear: left 1/4 (1 - pan), right 1/4 (1 + pan)).
+// The first 0.125 s of each hit stay out of the voices (the hit's own chorus comes in late; what is already in the
+// voices plays on).
+struct FxChorus : FxDsp {
+  DelayLine dl[2];
+  double ph[4] = {}, off[4] = {}, tgt[4] = {}, amp = 0;
+  u32 rng = 0x9E3779B9u;
+  bool fresh = true;
+  double tOn = 1;   // (time since the last hit: its first 0.125 s stay out of the voices, as designed)
+  FxChorus(double s) { sr = s; dl[0].init((int)(s * 0.06)); dl[1].init((int)(s * 0.06)); }
+  double Uni() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (rng + 0.5) / 4294967296.0; }
+  double Gauss() { return sqrt(-2 * log(Uni())) * cos(kTwoPi * Uni()); }
+  void retrig() override { for (int v = 0; v < 4; v++) tgt[v] = Gauss(); tOn = 0; }
+  void process(float* L, float* R, int n, const float* p, double) override {
+    if (fresh) { fresh = false; for (int v = 0; v < 4; v++) { ph[v] = Uni(); tgt[v] = Gauss(); off[v] = 0; } amp = 0; }
+    const double d3 = pow(Clamp(p[0], 0.f, 1.f), 2.75), inc = Clamp(p[1], 0.f, 5.f) / sr, ms = sr * 0.001;
+    const double kg = 1 - exp(-1.0 / (0.13 * sr)), C = 30.567 * ms, top = 48.5 * ms;
+    const float spr = Clamp(p[2], 0.f, 1.f);
+    static const float kPan[4] = {-1.f, -0.5f, 0.5f, 1.f};
+    float gl[4], gr[4];
+    for (int v = 0; v < 4; v++) { gl[v] = 0.25f * (1 - kPan[v] * spr); gr[v] = 0.25f * (1 + kPan[v] * spr); }
+    for (int i = 0; i < n; i++) {
+      float x[2] = {L[i], R[i]};
+      const float gin = tOn >= 0.13 ? 1.f : (float)Clamp((tOn - 0.125) / 0.005, 0.0, 1.0);
+      tOn += 1.0 / sr;
+      for (int c = 0; c < 2; c++) dl[c].push(Flush(gin * x[c]));
+      amp += (1 - amp) * kg;
+      float wl = 0, wr = 0;
+      for (int v = 0; v < 4; v++) {
+        off[v] += (tgt[v] - off[v]) * kg;
+        ph[v] += inc;
+        if (ph[v] >= 1) ph[v] -= 1;
+        double d = C + d3 * ms * amp * (51.7 * off[v] + 36.1 * sin(kTwoPi * ph[v]));
+        if (d < 0 || d >= top) d -= top * floor(d / top);   // (wraps round)
+        wl += gl[v] * dl[0].at(d + 1);
+        wr += gr[v] * dl[1].at(d + 1);
+      }
+      L[i] = 0.5f * x[0] + wl;
+      R[i] = 0.5f * x[1] + wr;
+    }
+  }
+  void reset() override { dl[0].clear(); dl[1].clear(); fresh = true; rng = 0x9E3779B9u; tOn = 1; }   // (the same voices each time from a reset: an export is the same each time)
+};
+
 struct FxAmber : FxDsp {   // bucket-brigade ensemble: 2-3 modulated voices from the mono input
   struct Mode { int voices; float base[3], rate, depth, vib, vibDepth; };
   DelayLine dl;
@@ -1873,6 +2047,9 @@ FxDsp* FxCreateDev(int type, double sr) {
     case FX_F303: case FX_FHOOVER: case FX_FGRANDAD: case FX_FFATTY: case FX_FGENIUS: case FX_FJAPAN: return new FxVintage(sr, type);
     case FX_FMORPH: return new FxMorphFilter(sr);
     case FX_FREQSHIFT: return new FxFreqShift(sr);
+    case FX_CHORUS: return new FxChorus(sr);
+    case FX_PHASER: return new FxPhaser8(sr);
+    case FX_FLANGER: return new FxFlanger(sr);
     case FX_AMBER: return new FxAmber(sr);
     case FX_PHASEMOD: return new FxPhaseMod(sr);
     case FX_FREEZER: return new FxFreezer(sr);

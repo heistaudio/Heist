@@ -488,6 +488,7 @@ int FxParamByName(int type, const char* key) {
   if (type == FX_COMB && !strcmp(nk, "mode")) return 3;          // 10.90: and the Comb Filter's Direction (1 = negative)
   if (type == FX_DISTORTION && !strcmp(nk, "mode")) return 3;    // 10.93: and the Distortion's Type
   if (type == FX_RINGMOD && !strcmp(nk, "type")) return 0;      // 10.94: and the Ring Mod's waveform as "Type"
+  if (type == FX_PHASER && !strcmp(nk, "mode")) return 1;        // 10.97: and the Phaser's stages as "Mode"
   if ((type == FX_F303 || type == FX_FHOOVER || type == FX_FGRANDAD || type == FX_FFATTY || type == FX_FGENIUS || type == FX_FJAPAN) && !strcmp(nk, "mode"))
     return 0;   // 10.95: the vintage filters' type is saved as "Mode"
   return -1;

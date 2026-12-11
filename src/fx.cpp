@@ -669,76 +669,6 @@ struct FxDelay : FxDsp {
   void reset() override { dl[0].clear(); dl[1].clear(); lo.clear(); hi.clear(); Tcur = -1; xf = 0; }
 };
 
-struct FxChorusDsp : FxDsp {   // chorus and flanger: modulated delay, dry + wet; Spread pans the two wet voices
-  DelayLine dl[2];
-  double ph = 0;
-  bool flanger;
-  FxChorusDsp(double s, bool fl) : flanger(fl) { sr = s; dl[0].init((int)(s * 0.06)); dl[1].init((int)(s * 0.06)); }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    float rate = p[flanger ? 0 : 1];
-    float spread = Clamp(p[flanger ? 4 : 2], 0.f, 1.f);
-    double inc = rate / sr;
-    float* io[2] = {L, R};
-    float gs = 0.5f + 0.5f * spread, go = 0.5f - 0.5f * spread;
-    for (int i = 0; i < n; i++) {
-      ph += inc;
-      if (ph >= 1) ph -= 1;
-      float wet[2], dry[2];
-      for (int c = 0; c < 2; c++) {
-        double off = flanger ? (c ? p[3] / 360.0 : 0) : (c ? 0.25 : 0);
-        double lfo = sin(kTwoPi * (ph + off));
-        double ms;
-        float fb = 0;
-        if (flanger) { ms = Max(0.05, p[5] + p[2] * p[5] * 0.95 * lfo); fb = Clamp(p[1], 0.f, 1.f) * 0.95f; }
-        else ms = 12 + 8 * p[0] * lfo;
-        float x = io[c][i];
-        float w = dl[c].at(ms * 0.001 * sr);
-        dl[c].push(Flush(x + fb * w));
-        wet[c] = w;
-        dry[c] = x;
-      }
-      L[i] = (dry[0] + wet[0] * gs + wet[1] * go) * 0.6f;
-      R[i] = (dry[1] + wet[1] * gs + wet[0] * go) * 0.6f;
-    }
-  }
-  void reset() override { dl[0].clear(); dl[1].clear(); ph = 0; }   // (10.74: the LFO from its start - an export is the same each time)
-};
-
-struct FxPhaser : FxDsp {
-  float st[2][8] = {}, fb[2] = {0, 0};
-  double ph = 0;
-  FxPhaser(double s) { sr = s; }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    int mode = Clamp((int)lroundf(p[1]), 0, 7);
-    int stages = 2 + 2 * (mode / 2);
-    float sign = (mode & 1) ? -1.f : 1.f;
-    float drive = p[4] <= -199.f ? 0.f : DbG(p[4]);
-    double centre = 1000.0 * pow(2.0, p[0] / 12.0);
-    double inc = p[2] / sr;
-    float* io[2] = {L, R};
-    for (int i = 0; i < n; i++) {
-      ph += inc;
-      if (ph >= 1) ph -= 1;
-      for (int c = 0; c < 2; c++) {
-        double lfo = sin(2 * 3.14159265358979 * (ph + (c ? 0.25 : 0)));
-        double f = Clamp(centre * pow(2.0, 2.0 * p[3] * lfo), 20.0, sr * 0.45);
-        double t = tan(3.14159265358979 * f / sr);
-        float a = (float)((t - 1) / (t + 1));
-        float x = io[c][i];
-        float y = tanhf(x * drive) + sign * fb[c] * p[5] * 2;   // 9.29: the +/- is the feedback's polarity
-        for (int k = 0; k < stages; k++) {
-          float o = a * y + st[c][k];
-          st[c][k] = Flush(y - a * o);
-          y = o;
-        }
-        fb[c] = Flush(y);
-        io[c][i] = (x + y) * 0.5f;
-      }
-    }
-  }
-  void reset() override { memset(st, 0, sizeof(st)); fb[0] = fb[1] = 0; ph = 0; }   // (10.74: and the LFO)
-};
-
 struct FxFilterDsp : FxDsp {   // 10.90: as designed - HP 3-pole (a 2-pole state-variable HP, q 1, and a 1-pole HP), LP 2-pole Butterworth
   Svf2 sv;
   double p1 = 0, hx[2] = {0, 0}, hy[2] = {0, 0};
@@ -1111,9 +1041,6 @@ FxDsp* FxCreate(int type, double sr) {
   switch (type) {
     case FX_GAIN: d = new FxGain(); break;
     case FX_DELAY: d = new FxDelay(sr); break;
-    case FX_CHORUS: d = new FxChorusDsp(sr, false); break;
-    case FX_FLANGER: d = new FxChorusDsp(sr, true); break;
-    case FX_PHASER: d = new FxPhaser(sr); break;
     case FX_FILTER: d = new FxFilterDsp(sr); break;
     case FX_DISTORTION: d = new FxDistortion(sr); break;
     case FX_BITCRUSH: d = new FxBitCrush(sr); break;
@@ -1304,7 +1231,6 @@ const float* FxDspUnits(int type, const float* in, float* out) {
       return out;
     }
     case FX_MODFILTER: copy(); out[0] = Clamp(StHz(in[0]), 6.875f, 28160.f); out[1] = in[1] / 1.2f; return out;
-    case FX_PHASER: copy(); out[5] = in[5] * 0.4f; return out;   // (Resonance 0 .. 1 on the device's 0 .. 0.4)
     case FX_PEQ:   // 10.89: the design's bell Q, from the knob's position (1.72 at the left .. 0.39 at the right)
       copy(); out[2] = MeasuredQ(kQPeq, FxToNorm(fd.p[2], in[2])); out[5] = MeasuredQ(kQPeq, FxToNorm(fd.p[5], in[5])); return out;
     case FX_VARIEQ: {   // 10.89: Q as measured: 0.5 + 3.46 x the knob (the bell a little lower at the top)

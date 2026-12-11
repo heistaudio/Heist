@@ -1,6 +1,19 @@
 Heist - changelog
 =================
 
+10.97  (11 December 2026)
+
+- Chorus rebuilt as designed: the dry signal plus four voices on one delay (centred on 30.6 ms), each at its own place
+  (new on every hit) and moving on a sine at the Frequency shown; Depth grows steeply over the top of the knob and deep
+  settings spread the voices over the whole delay; Spread pans the four voices.
+- Flanger rebuilt as designed: two voices swept by a sine that restarts on every hit and eases in (no sweep at 0 Hz),
+  Position and Depth setting the range, Feedback around each voice with the design's levels, Phase between the voices
+  and Spread panning them.
+- Phaser rebuilt as designed: 2 to 8 all-pass stages by Mode (+ / -), each Mode's notch placement, Pitch over the
+  design's range, the sweep up from Pitch by Depth at the Frequency shown, Drive with its soft limit, and Resonance up to
+  self-oscillation at the top of the knob.
+- Imported presets: the Phaser's Mode is read.
+
 10.96  (10 December 2026)
 
 - Analog Ring Mod rebuilt as designed: the carrier-locked wave for each Mode, Drive step and input level, Pitch, and Tone
