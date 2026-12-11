@@ -1381,7 +1381,7 @@ struct FxPhaser8 : FxDsp {
     const double drive = p[4] <= -99.f ? 0.0 : pow(10.0, p[4] / 20.0), res = Clamp(p[5], 0.f, 1.f);
     static const double kL[8] = {0, -4.9546, -4.9735, -3.6919, -4.1860, -3.0724, -3.7263, -2.6533};   // (log2 tan(pi fc / 44.1k) at the knob's middle)
     const double P = Clamp(p[0], -36.f, 36.f) / 72.0 + 0.5;
-    const double lx = mode == 0 ? -4.95 + 11.6 * (P - 1) : kL[mode] + 6.1852 * (P - 0.5) + 0.4154 * (P - 0.5) * (P - 0.5);
+    const double lx = mode == 0 ? -4.95 + 12.2 * (P - 1) : kL[mode] + 6.1852 * (P - 0.5) + 0.4154 * (P - 0.5) * (P - 0.5);
     const double base = 44100.0 / 3.141592653589793 * atan(pow(2.0, lx));   // (Hz)
     double k = 1.0027 * pow(res, 0.25);
     if (res > 0.97) k += 0.097 * (res - 0.97) / 0.03 * (res - 0.97) / 0.03;   // (the top of the knob: it rings on)
@@ -1494,20 +1494,45 @@ struct FxFlanger : FxDsp {
 // Spread pans the voices to -1, -1/2, +1/2, +1 x Spread (linear: left 1/4 (1 - pan), right 1/4 (1 + pan)).
 // The first 0.125 s of each hit stay out of the voices (the hit's own chorus comes in late; what is already in the
 // voices plays on).
+// 10.98: the offsets also wander while it moves (a random walk, time constant 1 / (0.3 x the Frequency in Hz), the
+// same overall spread); at 0 Hz they stay put.
 struct FxChorus : FxDsp {
   DelayLine dl[2];
-  double ph[4] = {}, off[4] = {}, tgt[4] = {}, amp = 0;
-  u32 rng = 0x9E3779B9u;
-  bool fresh = true;
+  double ph[4] = {}, off[4] = {}, tgt[4] = {}, amp = 0, phO[4] = {}, phT[4] = {};   // (phO: a phase offset gliding to phT)
+  unsigned dc[4] = {0, 0, 0, 0};
+  u32 rng = 0x9E3779B9u, rng2 = 0x2545F491u;   // (rng2: the drift's own stream, re-seeded on each hit - so what a hit draws
+                                                //  never depends on how long the effect ran before it)
+  bool hit0 = true;
   double tOn = 1;   // (time since the last hit: its first 0.125 s stay out of the voices, as designed)
-  FxChorus(double s) { sr = s; dl[0].init((int)(s * 0.06)); dl[1].init((int)(s * 0.06)); }
+  FxChorus(double s) { sr = s; dl[0].init((int)(s * 0.06)); dl[1].init((int)(s * 0.06)); start(); }
+  void start() {   // 10.98: the first voices drawn here, not on the first block (so a hit draws the same numbers however
+                   // long the effect ran before it - a host that doesn't restart the plug-in before an export gets the same)
+    rng = 0x9E3779B9u; rng2 = 0x2545F491u; tOn = 1; hit0 = true; amp = 0;
+    for (int v = 0; v < 4; v++) { ph[v] = Uni(); phO[v] = phT[v] = 0; tgt[v] = Gauss(); off[v] = 0; dc[v] = 0; }
+  }
   double Uni() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (rng + 0.5) / 4294967296.0; }
   double Gauss() { return sqrt(-2 * log(Uni())) * cos(kTwoPi * Uni()); }
-  void retrig() override { for (int v = 0; v < 4; v++) tgt[v] = Gauss(); tOn = 0; }
+  double Gauss2() {
+    auto u = [this] { rng2 ^= rng2 << 13; rng2 ^= rng2 >> 17; rng2 ^= rng2 << 5; return (rng2 + 0.5) / 4294967296.0; };
+    const double a = u();
+    return sqrt(-2 * log(a)) * cos(kTwoPi * u());
+  }
+  void retrig() override {   // 10.98: a new random place AND phase for each voice on every hit (as measured), and the drift's stream
+    for (int v = 0; v < 4; v++) {   // (the running phase restarts; the offset glides from where the voice was to its new phase)
+      double cur = ph[v] + phO[v], nw = Uni();
+      cur -= floor(cur);
+      if (nw - cur > 0.5) nw -= 1; else if (cur - nw > 0.5) nw += 1;
+      ph[v] = 0; phO[v] = hit0 ? nw : cur; phT[v] = nw; tgt[v] = Gauss(); dc[v] = 0;   // (the first hit: nothing to glide from)
+    }
+    if (hit0) { amp = 0; for (double& o : off) o = 0; }   // (the first hit eases in from the centre, however long it ran)
+    hit0 = false;
+    rng2 = (u32)(Uni() * 4294967295.0) | 1u;
+    tOn = 0;
+  }
   void process(float* L, float* R, int n, const float* p, double) override {
-    if (fresh) { fresh = false; for (int v = 0; v < 4; v++) { ph[v] = Uni(); tgt[v] = Gauss(); off[v] = 0; } amp = 0; }
     const double d3 = pow(Clamp(p[0], 0.f, 1.f), 2.75), inc = Clamp(p[1], 0.f, 5.f) / sr, ms = sr * 0.001;
     const double kg = 1 - exp(-1.0 / (0.13 * sr)), C = 30.567 * ms, top = 48.5 * ms;
+    const double kd = Min(1.0, 32.0 / sr * Clamp(p[1], 0.f, 5.f) * 0.3);   // (32-sample steps of a walk with a time constant of 1 / (0.3 x Hz))
     const float spr = Clamp(p[2], 0.f, 1.f);
     static const float kPan[4] = {-1.f, -0.5f, 0.5f, 1.f};
     float gl[4], gr[4];
@@ -1521,9 +1546,11 @@ struct FxChorus : FxDsp {
       float wl = 0, wr = 0;
       for (int v = 0; v < 4; v++) {
         off[v] += (tgt[v] - off[v]) * kg;
+        phO[v] += (phT[v] - phO[v]) * kg;
         ph[v] += inc;
+        if (kd > 0 && (++dc[v] & 31) == 0) tgt[v] += kd * (-tgt[v] + sqrt(2.0 / kd - 1.0) * Gauss2());   // (the targets wander at a pace set by the rate)
         if (ph[v] >= 1) ph[v] -= 1;
-        double d = C + d3 * ms * amp * (51.7 * off[v] + 36.1 * sin(kTwoPi * ph[v]));
+        double d = C + d3 * ms * amp * (51.7 * off[v] + 36.1 * sin(kTwoPi * (ph[v] + phO[v])));
         if (d < 0 || d >= top) d -= top * floor(d / top);   // (wraps round)
         wl += gl[v] * dl[0].at(d + 1);
         wr += gr[v] * dl[1].at(d + 1);
@@ -1532,94 +1559,175 @@ struct FxChorus : FxDsp {
       R[i] = 0.5f * x[1] + wr;
     }
   }
-  void reset() override { dl[0].clear(); dl[1].clear(); fresh = true; rng = 0x9E3779B9u; tOn = 1; }   // (the same voices each time from a reset: an export is the same each time)
+  void reset() override { dl[0].clear(); dl[1].clear(); start(); }   // (the same voices each time from a reset: an export is the same each time)
 };
 
-struct FxAmber : FxDsp {   // bucket-brigade ensemble: 2-3 modulated voices from the mono input
-  struct Mode { int voices; float base[3], rate, depth, vib, vibDepth; };
+// 10.98 (as designed, measured): 2 or 3 voices read from one "bucket-brigade" line. The line's input is a 2-pole low
+// pass of the input plus the fed-back output (feedback on the 1977 / 1985 / 1986 settings); a 4.5 Hz high pass on the
+// output (inside the loop). Each voice's delay follows its own fixed path in time x Speed (the same on every hit);
+// Bright opens the low pass (x 2.47). Spread pans the first voice left and the second right (linear). Linear at all
+// levels (no compander). Wet only.
+struct FxAmber : FxDsp {
+  struct Mode { int nv; float c[3], g[3], lp, q, fb; };
+  struct Path { int n; float f[6], a[3][6], ph[3][6]; int fr; float k0[3]; };
+  // voice delay = c + sum a sin(2 pi f tau + ph) - (its value at 0): the path starts where Speed 0 holds the voice;
+  // fr = 1 (1985 / 1986): c + k0 + sum a sin(...) - the path starts elsewhere, and Speed 0 holds the voice at c
+  struct Fold { float c, A, f, ph, B, g, ps, lo, hi; };     // (1984: two voices mirrored about their centre, moving at one
+                                                             // speed: two triangles summed and folded back at lo / hi)
+  static double Tri(double u) { u -= floor(u); return u < 0.5 ? 4 * u - 1 : 3 - 4 * u; }
+  static double FoldAt(const Fold& q, double tau) {
+    double u = q.c + q.A * Tri(q.f * tau + q.ph) + q.B * Tri(q.g * tau + q.ps), w = q.hi - q.lo, v = u - q.lo;
+    v -= 2 * w * floor(v / (2 * w));
+    return q.lo + (v < w ? v : 2 * w - v);
+  }
   DelayLine dl;
-  double ph = 0, vph = 0;
-  OnePole bbd, hp;
-  Biquad dark;
-  FxAmber(double s) { sr = s; dl.init((int)(s * 0.05)); bbd.set(s, 9000); hp.set(s, 150); dark.set(0, s, 3500, 0.8); }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    static const Mode modes[6] = {
-        {3, {6, 8, 10}, 0.62f, 1.5f, 6.0f, 0.25f}, {3, {5, 7, 9}, 0.8f, 2.0f, 5.5f, 0.3f}, {3, {7, 7.5f, 8}, 0.5f, 2.5f, 7.0f, 0.2f},
-        {2, {8, 8, 0}, 0.4f, 2.5f, 0, 0}, {2, {6, 6.5f, 0}, 1.2f, 1.2f, 9.0f, 0.15f}, {2, {7, 7, 0}, 0.9f, 3.0f, 0, 0}};
-    const Mode& m = modes[Clamp((int)lroundf(p[0]), 0, 5)];
-    float speed = powf(2.f, (Clamp(p[1], 0.f, 1.f) - 0.5f) * 4.f), spread = Clamp(p[2], 0.f, 1.f);
-    bool bright = p[3] > 0.5f;
-    double inc = m.rate * speed / sr, vinc = m.vib * speed / sr;
-    static const float pan3[3] = {-1, 1, 0};
-    for (int i = 0; i < n; i++) {
-      float x = (L[i] + R[i]) * 0.5f;
-      dl.push(x);
-      ph += inc; if (ph >= 1) ph -= 1;
-      vph += vinc; if (vph >= 1) vph -= 1;
-      float v = m.vibDepth * (float)sin(kTwoPi * vph);
-      float wl = 0, wr = 0;
-      for (int k = 0; k < m.voices; k++) {
-        double t = ph + (double)k / m.voices;
-        t -= floor(t);
-        float tri = (float)(t < 0.5 ? 4 * t - 1 : 3 - 4 * t);
-        float ms = m.base[k] + m.depth * tri + v;
-        float w = dl.at(Max(1.0, ms * 0.001 * sr));
-        float pn = pan3[k] * spread;   // Spread pans the voices
-        wl += w * (0.5f - 0.5f * pn);
-        wr += w * (0.5f + 0.5f * pn);
-      }
-      float g = 1.6f / m.voices;
-      wl = bbd.lp(tanhf(wl * g), 0);
-      wr = bbd.lp(tanhf(wr * g), 1);
-      if (!bright) { wl = dark.run(hp.hp(wl, 0), 0); wr = dark.run(hp.hp(wr, 1), 1); }   // the string machine's fixed tone filters
-      L[i] = L[i] * 0.7f + wl * 0.8f;
-      R[i] = R[i] * 0.7f + wr * 0.8f;
+  double z1 = 0, z2 = 0, hx = 0, tau = 0, ybk = 0, hxl = 0, hyl = 0, hxr = 0, hyr = 0, tauOld = 0, fold0 = 0;
+  double offN[3] = {}, offO[3] = {}, stepN[3] = {}, stepO[3] = {}, sm[3] = {};
+  int xf = 0;
+  unsigned cnt = 0;
+  int curMode = -1, curBright = -1;
+  double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+  FxAmber(double s) {
+    sr = s; dl.init((int)(s * 0.02));
+    static const Fold q = {163.8252f, 73.1197f, 0.1563f, -0.0549f, 138.9279f, 0.5547f, 0.2038f, 77.2090f, 238.5509f};
+    fold0 = FoldAt(q, 0);
+  }
+  static const Mode& M(int m) {
+    static const Mode t[6] = {
+        {3, {66.10f, 76.20f, 186.20f}, {0.449f, 0.446f, 0.446f}, 2400, 0.47f, 0},
+        {3, {66.07f, 76.15f, 186.16f}, {0.456f, 0.442f, 0.444f}, 2409, 0.47f, 0.436f},
+        {3, {125.50f, 173.41f, 289.02f}, {0.402f, 0.401f, 0.392f}, 3192, 0.56f, 0},
+        {2, {80.70f, 225.78f, 0}, {0.289f, 0.287f, 0}, 3560, 0.59f, 0},
+        {3, {32.48f, 134.14f, 242.12f}, {0.397f, 0.395f, 0.390f}, 2440, 0.47f, 0.363f},
+        {3, {32.36f, 133.95f, 241.95f}, {0.404f, 0.408f, 0.389f}, 2469, 0.47f, 0.724f}};
+    return t[m];
+  }
+  static const Path& P(int m) {
+    static const Path t[6] = {
+        {4, {1.20758f, 2.84516f, 4.77156f, 5.95596f}, {{25.135f, 1.397f, 1.828f, 1.918f}, {0.468f, 0.724f, 21.861f, 0.460f}, {1.953f, 1.857f, 1.761f, 13.613f}}, {{-1.8617f, -1.5085f, -1.7129f, -1.7412f}, {-1.4048f, -1.6183f, -2.8301f, -1.5196f}, {-1.5519f, -1.6479f, -1.6433f, -2.8388f}}},
+        {4, {1.20758f, 2.84516f, 4.77156f, 5.95596f}, {{25.135f, 1.397f, 1.828f, 1.918f}, {0.468f, 0.724f, 21.861f, 0.460f}, {1.953f, 1.857f, 1.761f, 13.613f}}, {{-1.8617f, -1.5085f, -1.7129f, -1.7412f}, {-1.4048f, -1.6183f, -2.8301f, -1.5196f}, {-1.5519f, -1.6479f, -1.6433f, -2.8388f}}},
+        {3, {0.37129f, 1.11388f, 5.75390f}, {{2.718f, 0.498f, 0.901f}, {72.288f, 2.706f, 5.745f}, {75.367f, 1.702f, 7.841f}}, {{-1.5947f, 0.3598f, -1.9267f}, {-0.8259f, 1.3434f, -1.3125f}, {2.3334f, 2.7141f, 1.5320f}}},
+        {},
+        {4, {0.89691f, 3.40777f, 4.28054f, 4.48761f}, {{3.141f, 27.576f, 3.048f, 3.662f}, {53.634f, 14.820f, 26.927f, 3.128f}, {56.597f, 13.976f, 26.431f, 3.111f}}, {{-1.3957f, -1.1748f, -1.5891f, -1.0648f}, {-0.6334f, 1.8906f, 0.1554f, 2.5354f}, {2.4418f, 2.0206f, 3.1178f, 1.3300f}}, 1, {25.18f, 39.40f, -69.75f}},
+        {4, {0.89691f, 3.40777f, 4.28054f, 4.48761f}, {{3.141f, 27.576f, 3.048f, 3.662f}, {53.634f, 14.820f, 26.927f, 3.128f}, {56.597f, 13.976f, 26.431f, 3.111f}}, {{-1.3957f, -1.1748f, -1.5891f, -1.0648f}, {-0.6334f, 1.8906f, 0.1554f, 2.5354f}, {2.4418f, 2.0206f, 3.1178f, 1.3300f}}, 1, {25.18f, 39.40f, -69.75f}}};
+    return t[m];
+  }
+  void setLp(int m, bool bright) {
+    const Mode& md = M(m);
+    double f = md.lp * (bright ? 2.47 : 1.0), w = kTwoPi * Min(f, sr * 0.45) / sr, al = sin(w) / (2 * md.q), c = cos(w), a0 = 1 + al;
+    b0 = (1 - c) / 2 / a0; b1 = (1 - c) / a0; b2 = b0; a1 = -2 * c / a0; a2 = (1 - al) / a0;
+  }
+  // the voices' offsets (samples @ 44.1k) at a point of the path; Speed 0 on 1985 / 1986: none (the voices at their centres)
+  void PathOff(int m, double t, double speed, double* out) const {
+    static const Fold q = {163.8252f, 73.1197f, 0.1563f, -0.0549f, 138.9279f, 0.5547f, 0.2038f, 77.2090f, 238.5509f};
+    const Path& pa = P(m);
+    out[0] = out[1] = out[2] = 0;
+    if (m == 3) { out[0] = FoldAt(q, t) - fold0; out[1] = -out[0]; return; }
+    if (!pa.n || (pa.fr && speed <= 0)) return;
+    for (int v = 0; v < M(m).nv; v++) {
+      double d = pa.fr ? pa.k0[v] : 0;
+      for (int j = 0; j < pa.n; j++) d += pa.a[v][j] * (sin(kTwoPi * pa.f[j] * t + pa.ph[v][j]) - (pa.fr ? 0 : sin(pa.ph[v][j])));
+      out[v] = d;
     }
   }
-  void reset() override { dl.clear(); bbd.clear(); hp.clear(); dark.clear(); ph = vph = 0; }   // (10.74: the LFOs from their start)
+  void process(float* L, float* R, int n, const float* p, double) override {
+    const int m = Clamp((int)lroundf(p[0]), 0, 5), br = p[3] > 0.5f ? 1 : 0;
+    if (m != curMode || br != curBright) { setLp(m, br != 0); curMode = m; curBright = br; }
+    const Mode& md = M(m);
+    const double speed = Clamp(p[1], 0.f, 1.f), spread = Clamp(p[2], 0.f, 1.f), k = sr / 44100.0, dt = speed / sr;
+    const double ahp = exp(-kTwoPi * 4.5 / sr), hb = (1 + ahp) / 2, ks = 1 - exp(-1 / (0.002 * sr));
+    const double gl[3] = {md.g[0] * (1 + spread), md.g[1] * (1 - spread), md.g[2]}, gr[3] = {md.g[0] * (1 - spread), md.g[1] * (1 + spread), md.g[2]};
+    const int xfLen = Max(1, (int)(0.003 * sr));
+    for (int i = 0; i < n; i++) {
+      const double x = 0.5 * ((double)L[i] + R[i]), s = x + md.fb * ybk;
+      const double o = b0 * s + z1;
+      z1 = b1 * s - a1 * o + z2; z2 = b2 * s - a2 * o;
+      dl.push((float)o);
+      if ((cnt++ & 7) == 0) {   // (the paths every 8 samples, straight lines between)
+        double tn[3], to[3];
+        PathOff(m, tau + 8 * dt, speed, tn);
+        if (xf > 0) PathOff(m, tauOld + 8 * dt, speed, to);
+        for (int v = 0; v < 3; v++) { stepN[v] = (tn[v] - offN[v]) / 8; stepO[v] = xf > 0 ? (to[v] - offO[v]) / 8 : 0; }
+      }
+      double wl = 0, wr = 0, w = 0;
+      const double gx = xf > 0 ? (double)xf / xfLen : 0;   // (a hit: the old path's voices fade out over 3 ms)
+      for (int v = 0; v < md.nv; v++) {
+        offN[v] += stepN[v]; offO[v] += stepO[v];
+        sm[v] += (offN[v] - sm[v]) * ks;                   // (a 2 ms glide - only matters when the path jumps: Speed to / from 0)
+        double tap = dl.at(1 + Clamp((md.c[v] + sm[v]) * k, 0.0, sr * 0.019));
+        if (xf > 0) tap = tap * (1 - gx) + gx * dl.at(1 + Clamp((md.c[v] + offO[v]) * k, 0.0, sr * 0.019));
+        w += md.g[v] * tap; wl += gl[v] * tap; wr += gr[v] * tap;
+      }
+      tau += dt; tauOld += dt;
+      if (xf > 0) xf--;
+      const double y = hb * (w - hx) + ahp * ybk;   // (the loop's high pass, on the mono sum - fed back)
+      hx = w; ybk = y;
+      const double yl = hb * (wl - hxl) + ahp * hyl, yr = hb * (wr - hxr) + ahp * hyr;   // (and on each output)
+      hxl = wl; hyl = yl; hxr = wr; hyr = yr;
+      L[i] = (float)yl; R[i] = (float)yr;
+    }
+  }
+  void retrig() override {   // the paths start over on a hit (as measured); the old positions fade out over 3 ms (no click)
+    tauOld = tau; tau = 0;
+    for (int v = 0; v < 3; v++) { offO[v] = sm[v]; }
+    xf = Max(1, (int)(0.003 * sr)); cnt = 0;
+  }
+  void reset() override {
+    dl.clear(); z1 = z2 = hx = ybk = hxl = hyl = hxr = hyr = tau = tauOld = 0; xf = 0; cnt = 0;
+    for (int v = 0; v < 3; v++) offN[v] = offO[v] = stepN[v] = stepO[v] = sm[v] = 0;
+  }
 };
 
-struct FxPhaseMod : FxDsp {   // 4 sines, phase-modulated by the input; their level follows the input
-  double ph[4] = {0, 0, 0, 0};
-  EnvF env;
-  FxPhaseMod(double s) { sr = s; env.set(s, 2, 150); }
+// 10.98 (as designed, measured): 1 .. 4 sine oscillators, phase-modulated by the input and at the input's level.
+// Pitch 440 Hz x 2^(st / 12). Stack adds the oscillators in turn (the next one fades in between the steps), level
+// 1 / sqrt(1 + stack). Mode sets their intervals (semitones, scaled by Spread^3); Width pans them (0, +.8, -1, +.3).
+// Phase = 50 x Depth^2.85 x input (radians, the same at every rate). Level = 1.983 x a smoothed |x|^1.31 norm
+// (0.68 ms up, 2.84 ms down): a sine of amplitude a gives about 1.58 a, DC 2 x, noise 2.45 x its rms.
+// The oscillators' shape: sin t - 0.01122 sin 3t + 0.001163 sin 5t (3rd harmonic -39 dB, 5th -59 dB).
+struct FxPhaseMod : FxDsp {
+  double ph[4] = {0, 0, 0, 0}, ev = 0, betaRun = -1, glRun[4] = {}, grRun[4] = {};   // (Run: last block's - knobs ramp across a block)
+  FxPhaseMod(double s) { sr = s; }
   void process(float* L, float* R, int n, const float* p, double) override {
-    static const float offs[3][4] = {{0, -12, 12, -5}, {0, -11, 12, 7}, {0, 11, -12, -4}};   // Spread at 100 %
-    // 9.76: Stack runs smoothly from 1 to 4 sines, as designed knob (the next sine fades in between the steps)
-    const float sf = Clamp(p[1], 0.f, 3.f);
-    const int full = (int)sf, stack = Min(4, full + 2);
-    float w[4];
-    for (int k = 0; k < 4; k++) w[k] = k <= full ? 1.f : k == full + 1 ? sf - full : 0.f;
-    int mode = Clamp((int)lroundf(p[3]), 0, 2);
-    float spread = Clamp(p[2], 0.f, 1.f), width = Clamp(p[4], 0.f, 1.f), depth = Clamp(p[5], 0.f, 1.f) * 4.f;
-    double f0 = 261.6256 * pow(2.0, Clamp(p[0], -48.f, 48.f) / 12.0);
-    double inc[4];
-    float pl[4], pr[4];
-    static const float pans[4] = {0, -1, 1, -0.4f};
+    static const float iv[3][4] = {{0, -12, 12, -6}, {0, -11, 12, 7}, {0, 11, -12, -5}};
+    static const float pans[4] = {0, 0.8f, -1, 0.3f};
+    const float sf = Clamp(p[1], 0.f, 3.f), spread = Clamp(p[2], 0.f, 1.f), width = Clamp(p[4], 0.f, 1.f), dep = Clamp(p[5], 0.f, 1.f);
+    const int mode = Clamp((int)lroundf(p[3]), 0, 2), full = (int)sf;
+    const double f0 = 440.0 * pow(2.0, Clamp(p[0], -36.f, 36.f) / 12.0), s3 = (double)spread * spread * spread;
+    const double beta = 50.0 * pow((double)dep, 2.85), norm = 1.0 / sqrt(1.0 + sf);
+    double inc[4], gl[4], gr[4];
     for (int k = 0; k < 4; k++) {
-      inc[k] = Min(f0 * pow(2.0, offs[mode][k] * spread / 12.0), sr * 0.45) / sr;
-      float pn = pans[k] * width;
-      pl[k] = sqrtf(0.5f - 0.5f * pn);
-      pr[k] = sqrtf(0.5f + 0.5f * pn);
+      const double w = k <= full ? 1.0 : k == full + 1 ? sf - full : 0.0;
+      inc[k] = Min(f0 * pow(2.0, iv[mode][k] * s3 / 12.0), sr * 0.49) / sr;
+      gl[k] = w * norm * (1 - width * pans[k]);
+      gr[k] = w * norm * (1 + width * pans[k]);
     }
-    float norm = 1.f / sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] + w[3] * w[3]);
+    const int nk = Min(4, full + 2);
+    if (betaRun < 0) { betaRun = beta; for (int q = 0; q < 4; q++) { glRun[q] = gl[q]; grRun[q] = gr[q]; } }
+    const double inv = n > 0 ? 1.0 / n : 0, b0r = betaRun;
+    double dgl[4], dgr[4];
+    for (int q = 0; q < 4; q++) { dgl[q] = (gl[q] - glRun[q]) * inv; dgr[q] = (gr[q] - grRun[q]) * inv; }
+    const double at = 1 - exp(-1 / (0.00068 * sr)), rt = 1 - exp(-1 / (0.00284 * sr));
     for (int i = 0; i < n; i++) {
-      float x = (L[i] + R[i]) * 0.5f;
-      float e = env.run(x);
-      float l = 0, r = 0;
-      for (int k = 0; k < stack; k++) {
-        ph[k] += inc[k];
-        ph[k] -= floor(ph[k]);
-        float s = (float)sin(kTwoPi * ph[k] + depth * 3.14159265f * x) * w[k];
-        l += s * pl[k];
-        r += s * pr[k];
+      const double x = 0.5 * ((double)L[i] + R[i]), v = pow(fabs(x), 1.31);
+      ev += (v - ev) * (v > ev ? at : rt);
+      ev = ev < 1e-30 ? 0 : ev;
+      const double e = 1.983 * pow(ev, 1 / 1.31), pm = (b0r + (beta - b0r) * (i + 1) * inv) * x;
+      double l = 0, r = 0;
+      for (int k = 0; k < 4; k++) {
+        ph[k] += inc[k]; ph[k] -= floor(ph[k]);
+        if (k >= nk && glRun[k] == 0 && grRun[k] == 0 && dgl[k] == 0 && dgr[k] == 0) continue;   // (silent: only its phase runs on)
+        const double s1 = sin(kTwoPi * ph[k] + pm), q = s1 * s1;
+        const double sv = s1 - 0.01122 * s1 * (3 - 4 * q) + 0.001163 * s1 * (5 - 20 * q + 16 * q * q);
+        l += sv * (glRun[k] + dgl[k] * (i + 1)); r += sv * (grRun[k] + dgr[k] * (i + 1));
       }
-      float a = Min(e * 2.f, 1.f) * norm;
-      L[i] = l * a;
-      R[i] = r * a;
+      L[i] = (float)(l * e);
+      R[i] = (float)(r * e);
     }
+    betaRun = beta;
+    for (int q = 0; q < 4; q++) { glRun[q] = gl[q]; grRun[q] = gr[q]; }
   }
-  void reset() override { for (double& x : ph) x = 0; env.e = 0; }
+  // (no retrig: the oscillators run on through hits - their phase at a hit follows the host's timing in the design too)
+  void reset() override { for (double& x : ph) x = 0; ev = 0; betaRun = -1; }
 };
 
 struct FxFreezer : FxDsp {   // Gate on: record Loop Length beats, then loop its grains

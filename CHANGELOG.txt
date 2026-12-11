@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+10.98  (11 December 2026)
+
+- PhaseMod Array rebuilt as designed: one to four oscillators (Stack) at Pitch, phase-modulated by the input and
+  following its level, their intervals set by Mode and spread by Spread, panned by Width; Depth from subtle to wild.
+- Amber Chorus rebuilt as designed: each year's two or three voices, their tone, their movement (the same on every hit,
+  at the rate set by Speed; Speed 0 holds them), the feedback on 1977, 1985 and 1986, Bright and Spread.
+- Chorus: the voices also drift while it moves, more at higher Frequency, and each hit sets new places for them, as
+  designed; exports come out the same however long the plug-in ran before them.
+- Phaser: the lowest Mode's pitch range corrected.
+
 10.97  (11 December 2026)
 
 - Chorus rebuilt as designed: the dry signal plus four voices on one delay (centred on 30.6 ms), each at its own place
