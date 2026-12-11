@@ -1,6 +1,15 @@
 Heist - changelog
 =================
 
+10.96  (10 December 2026)
+
+- Analog Ring Mod rebuilt as designed: the carrier-locked wave for each Mode, Drive step and input level, Pitch, and Tone
+  as a tilt after the ring modulator.
+- Dirty DAC rebuilt as designed: a free-running clock at the Frequency shown (1 to 10 kHz), its rounded wave and the
+  band it modulates, and Anti Alias as a 2-pole low pass and the modulated part's level.
+- Envelope Shaper rebuilt as designed: the attack detector (its hold, release and floor follow Sensitivity), the
+  sustain detector and its level curve, Gain, and the output held at +19 dBFS.
+
 10.95  (10 December 2026)
 
 - The vintage filters rebuilt as designed: Three Oh! Three, Hoover, Grandad, Child Genius and Japan are 4-stage ladders
