@@ -787,36 +787,97 @@ struct FxEnvShaper : FxDsp {
   void reset() override { d[0] = Det(); d[1] = Det(); }
 };
 
+// 10.100 (as designed, measured on bursts, steps, decays and re-hits, -40 .. 0 dBFS): two shapers in dB, adding.
+//  Attack (50 % = none): a peak follower of |x| (instant rise, 131 ms fall); a slower level rises toward it (its time
+//   set by Attack: 4 ms at 0 to 20 ms at 100 %), never more than 20.6 dB below it, and drops with it (5 ms). The gain is
+//   c(Attack) x the gap (cuts grow a little faster than the gap). The same for every level.
+//  Sustain (50 % = none): a peak of |x| held 14 ms, followed down in dB (31 ms); a held level above it falls 17 dB/s
+//   plus 1.4 x the gap per second; gain = c(Sustain) x (gap - 2.15 dB), a boost bending over (knee 8.6 dB). Fast: the
+//   sustain stage holds 0.24 s / 0.43 s and follows far more slowly (attack unchanged).
 struct FxDrumDyn : FxDsp {
-  TransientCore tc[2];
-  int fastNow = -1;
-  FxDrumDyn(double s) { sr = s; }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    int fast = p[2] > 0.5f;
-    if (fast != fastNow) {   // Fast: short transients (quick detector); off: longer ones
-      fastNow = fast;
-      for (int c = 0; c < 2; c++) {
-        if (fast) tc[c].setTimes(sr, 0.05, 12, 4, 90);
-        else tc[c].setTimes(sr, 0.8, 60, 30, 450);
-      }
+  struct Ch {
+    double ef = 0, ls = -200;                       // attack: peak follower, slower level
+    double pk = 0, hc = 0, lf = -200, ps = -200, hp = 0, gs = 0;   // sustain: held peak, its dB follower, the held level
+  } ch[2];
+  double kF = 0, kR = 0, kP = 0;
+  FxDrumDyn(double s) { sr = s; kF = exp(-1.0 / (0.1314 * s)); kR = 1 - exp(-1.0 / (0.005 * s)); kP = exp(-1.0 / (0.002 * s)); }
+  static double Interp(const float* k, const float* v, int n, float x, bool logv) {
+    int i = 0;
+    while (i < n - 2 && x > k[i + 1]) i++;
+    double f = Clamp((x - k[i]) / (k[i + 1] - k[i]), 0.f, 1.f);
+    return logv ? v[i] * pow((double)v[i + 1] / v[i], f) : v[i] + (v[i + 1] - v[i]) * f;
+  }
+  struct Sus { double hold, kf, dr, hpn, dc, cut2, c, kp, d0; };
+  Sus sus(bool fast, float s) const;
+  double gain(Ch& q, float x, double ku, double ca, const Sus& u) {
+    if (!(x <= 1e6f)) x = 0.f;   // (a stray inf / NaN must not stick)
+    // attack
+    q.ef = x > q.ef ? x : (q.ef * kF < 1e-15 ? 0.0 : q.ef * kF);
+    const double lf = 8.685889638 * log(q.ef + 1e-9);
+    double ga = 0;
+    if (lf > q.ls) {
+      if (q.ls < lf - 20.63) q.ls = lf - 20.63;
+      q.ls += (lf - q.ls) * ku;
+      const double D = lf - q.ls;
+      ga = ca >= 0 ? ca * D : ca * D * (1 + 0.0494 * D);
+    } else q.ls += (lf - q.ls) * kR;
+    // sustain
+    if (x >= q.pk) { q.pk = x; q.hc = 0; }
+    else if ((q.hc += 1) > u.hold) q.pk = q.pk * kP < 1e-15 ? 0.0 : q.pk * kP;
+    const double lp = 8.685889638 * log(q.pk + 1e-9);
+    q.lf = lp >= q.lf ? lp : q.lf + (lp - q.lf) * u.kf;
+    if (q.lf >= q.ps) { q.ps = q.lf; q.hp = 0; }
+    else {
+      if ((q.hp += 1) > u.hpn) q.ps -= u.dr + u.kp * (q.ps - q.lf);
+      if (q.ps < q.lf) q.ps = q.lf;
     }
-    // 9.76 (the design's SChain: "Use a merged mono sidechain for each channel"): on, both channels follow one detector
-    // fed with the mono sum; off, each channel follows its own
-    bool mono = p[3] > 0.5f;
-    float a = Clamp(p[0], -1.f, 1.f), s = Clamp(p[1], -1.f, 1.f);
+    const double D = Max(0.0, q.ps - q.lf - u.d0);
+    q.gs = u.c >= 0 ? u.c * D / (1 + D / u.dc) : u.c * D * (1 + u.cut2 * D);
+    return ga + q.gs;
+  }
+  double caS = 1e9, csS = 1e9;   // the attack / sustain factors, glided (a knob jump would step the gain)
+  int monoNow = -1;
+  void process(float* L, float* R, int n, const float* p, double) override {
+    const float a = Clamp(0.5f * (p[0] + 1), 0.f, 1.f), s = Clamp(0.5f * (p[1] + 1), 0.f, 1.f);   // (the knobs arrive as -1 .. 1)
+    const bool fast = p[2] > 0.5f, mono = p[3] > 0.5f;
+    if (monoNow == 1 && !mono) ch[1] = ch[0];   // (the right channel picks up from the shared detector)
+    monoNow = mono;
+    static const float ak[9] = {0, .1f, .25f, .4f, .5f, .6f, .75f, .9f, 1},
+                       at[9] = {4.07f, 4.53f, 5.55f, 5.47f, 6.35f, 7.36f, 9.86f, 14.99f, 19.61f},
+                       ac[9] = {-1.36f, -0.894f, -0.412f, -0.151f, 0, 0.196f, 0.515f, 0.754f, 0.898f};
+    const double ku = 1 - exp(-1.0 / (0.001 * Interp(ak, at, 9, a, true) * sr)), ca0 = Interp(ak, ac, 9, a, false);
+    Sus u = sus(fast, s);
+    const double csT = u.c, kg = 1 - exp(-1.0 / (0.005 * sr));
+    if (caS > 1e8) { caS = ca0; csS = csT; }
     for (int i = 0; i < n; i++) {
-      if (mono) {
-        float k = tc[0].run(0.5f * fabsf(L[i] + R[i]), a, s, DbG(-45));
+      caS += (ca0 - caS) * kg; csS += (csT - csS) * kg;
+      const double ca = caS;
+      u.c = csS;
+      if (mono) {   // the design's SChain: both channels follow one detector fed with the mono sum
+        const float k = (float)exp(0.1151292546 * Clamp(gain(ch[0], 0.5f * fabsf(L[i] + R[i]), ku, ca, u), -200.0, 40.0));
         L[i] *= k;
         R[i] *= k;
       } else {
-        L[i] *= tc[0].run(fabsf(L[i]), a, s, DbG(-45));
-        R[i] *= tc[1].run(fabsf(R[i]), a, s, DbG(-45));
+        L[i] *= (float)exp(0.1151292546 * Clamp(gain(ch[0], fabsf(L[i]), ku, ca, u), -200.0, 40.0));
+        R[i] *= (float)exp(0.1151292546 * Clamp(gain(ch[1], fabsf(R[i]), ku, ca, u), -200.0, 40.0));
       }
     }
   }
-  void reset() override { tc[0].clear(); tc[1].clear(); }
+  void reset() override { ch[0] = Ch(); ch[1] = Ch(); caS = csS = 1e9; monoNow = -1; }
 };
+FxDrumDyn::Sus FxDrumDyn::sus(bool fast, float s) const {
+  // fitted (Fast off / on): hold, dB fall time, held level's fall (dB/s) and hold, boost knee, cut curve, the held level's
+  // extra fall per dB of gap (/s), dead zone (dB); c(Sustain) at 0 .. 1
+  static const float sk[13] = {0, .1f, .2f, .25f, .3f, .4f, .5f, .6f, .7f, .75f, .8f, .9f, 1};
+  static const float c0[13] = {-2.9526f, -1.8733f, -1.2697f, -0.8255f, -0.7595f, -0.3f, 0, 0.6387f, 1.2688f, 1.6755f, 1.8061f, 2.289f, 2.841f},
+                     c1[13] = {-2.7331f, -2.118f, -1.503f, -1.1954f, -0.956f, -0.478f, 0, 0.630f, 1.261f, 1.5762f, 1.838f, 2.362f, 2.887f};
+  static const double P0[8] = {0.0137, 0.0311, 17.37, 0, 8.578, 0, 1.4115, 2.1545}, P1[8] = {0.242, 0.7925, 57.99, 0.4258, 7.99, 0, 0, 0};
+  const double* P = fast ? P1 : P0;
+  Sus u;
+  u.hold = P[0] * sr; u.kf = 1 - exp(-1.0 / (P[1] * sr)); u.dr = P[2] / sr; u.hpn = P[3] * sr; u.dc = P[4]; u.cut2 = P[5]; u.kp = P[6] / sr; u.d0 = P[7];
+  u.c = Interp(sk, fast ? c1 : c0, 13, s, false);
+  return u;
+}
 
 // ================================================================ EQ
 // 10.89: as designed - first-order shelves (half their gain at 90.1 Hz / 6.37 kHz) around a bell (Q 0.80) run at 2x
@@ -1800,92 +1861,131 @@ struct FxFreezer : FxDsp {   // Gate on: record Loop Length beats, then loop its
   void reset() override { rec = filled = gate = false; }
 };
 
-struct FxBloom : FxDsp {   // character delay: Digital / BBD / Tape, Freeze, reverse, ping-pong
+// 10.100 (as designed, measured): Bloom. Each channel feeds its own line (no mono sum); the repeats go back in at
+// 1.54 x Feedback^2 on Digital, 1.45 x on the others (unity near 0.81; above that they grow until the model's saturation holds them). Time: 31.25 ms x 2^(7 x
+// the knob) up to 4 s, or a note. Digital: the line's output is held for 4 / 3 / 2 / 1 samples by Tone (no anti-alias
+// filter, as designed), a gentle top-end loss, a soft tanh. B.B.D. and Tape: a low pass whose corner follows Tone (5.0 kHz
+// at 0 to 15.8 kHz at 1) under two fixed sections near the top, a stronger soft saturation (atan), a slow asymmetric wobble
+// of the delay (rising 78 % of a cycle, falling 22 %; 171 x (1 - Tone)^3 samples peak to peak; a cycle of 0.5 - 1.6 s, new
+// for each hit) and a little dark hiss in the loop (Tape louder). Reverse: each slice of twice the delay plays backwards.
+struct FxBloom : FxDsp {
+  static constexpr float kHissB = 0.00055f;
   DelayLine dl[2];
-  OnePole tone, dc;
-  Rng rng;
-  double wow = 0, flut = 0, rc = 0, bbdPh = 0;
-  float hold[2] = {0, 0}, kTone = -1, kTone2 = -1;
-  int kModel = -1;
-  double Tcur = -1, Tnew = 0;   // 10.72: a new delay time crossfades in over 20 ms (as the Delay's)
+  static float At4(const DelayLine& l, double delay) {   // 4-point Hermite read (a linear read dulls every repeat)
+    double rp = l.w - delay;
+    int i = (int)floor(rp);
+    float f = (float)(rp - i), xm = l.d[(i - 1) & l.mask], x0 = l.d[i & l.mask], x1 = l.d[(i + 1) & l.mask], x2 = l.d[(i + 2) & l.mask];
+    float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+    return ((c3 * f + c2) * f + c1) * f + x0;
+  }
+  BiquadT<double> lpT, lpA, lpB, lpN;   // B.B.D. / Tape: the tone low pass, the two fixed sections, the hiss's low pass
+  Rng rng, rngW;
+  double ns[2] = {0, 0}, kN = 0;   // hiss: white through a 2-pole (4 kHz) and a one-pole (6 kHz) low pass
+  double wph = 0, wrate = 1.0;      // wobble phase (0..1) and cycles per second
+  float hold[2] = {0, 0}, prev[2] = {0, 0}, kTone = -1;
+  int kModel = -1, dec = 1, decC = 0;
+  double Tcur = -1, Tnew = 0, rc = 0;
   int xf = 0;
-  FxBloom(double s) { sr = s; dl[0].init((int)(s * 8.4)); dl[1].init((int)(s * 8.4)); dc.set(s, 12); }   // (9.76: up to 4 s)
+  FxBloom(double s) { sr = s; rngW.s = 777; dl[0].init((int)(s * 8.4)); dl[1].init((int)(s * 8.4)); kN = 1 - exp(-kTwoPi * 6000.0 / s); lpN.set(0, s, Min(4000.0, s * 0.45), 0.7071); newRate(); }
+  void newRate() { wrate = 1.0 / (0.5 * pow(3.2, rngW.white() * 0.5 + 0.5)); }   // (a cycle of 0.5 - 1.6 s, log-even)
+  void retrig() override { newRate(); }
+  void design(int model, float t) {
+    static const float fcT[11] = {5048, 5057, 5126, 5317, 5691, 6304, 7223, 8476, 10041, 13259, 15802};   // Tone 0 .. 1 in tenths
+    float x = Clamp(t, 0.f, 1.f) * 10.f;
+    int i = Min(9, (int)x);
+    double fc = fcT[i] * pow((double)fcT[i + 1] / fcT[i], x - i), top = sr * 0.45;
+    lpT.set(0, sr, Min(fc, top), 0.7071);
+    lpA.set(0, sr, Min(17337.0, top), 0.489);
+    lpB.set(0, sr, Min(19347.0, top), 2.779);
+    dec = Max(1, (int)lround((t < 0.175f ? 4 : t < 0.325f ? 3 : t < 0.635f ? 2 : 1) * sr / 44100.0));   // (the hold in 44.1 kHz samples)
+    if (model != kModel) {   // a new model starts from clean state
+      hold[0] = hold[1] = prev[0] = prev[1] = 0; decC = 0; ns[0] = ns[1] = 0;
+      BiquadT<double>* bq[4] = {&lpT, &lpA, &lpB, &lpN};
+      for (BiquadT<double>* b : bq) { b->z1[0] = b->z1[1] = b->z2[0] = b->z2[1] = 0; }
+    }
+  }
   void process(float* L, float* R, int n, const float* p, double tempo) override {
     int model = Clamp((int)lroundf(p[0]), 0, 2);
     float t = Clamp(p[1], 0.f, 1.f);
     double T = p[3] > 0.5f ? kFxNoteBeats[Clamp((int)lroundf(p[2]), 0, kFxNotes - 1)] * 60.0 / Max(20.0, tempo) * sr : p[8] * 0.001 * sr;
     T = Clamp(T, 4.0, sr * 4.0);
-    float fb = Clamp(p[4], 0.f, 1.f);
+    float fb = Clamp(p[4], 0.f, 1.f), fbg = (model ? 1.45f : 1.54f) * fb * fb;
     bool freeze = p[5] > 0.5f, rev = p[6] > 0.5f, pong = p[7] > 0.5f;
-    if (model != kModel || t != kTone || T != kTone2) {
-      kModel = model; kTone = t; kTone2 = (float)T;
-      double fc = model == 0 ? 3000 + 17000 * t : model == 1 ? 2500 + 9000 * t : 16000 * (1 - 0.8 * t);
-      tone.set(sr, fc);
-    }
-    float bits = model == 0 ? powf(2.f, 7.f + 12.f * t) : 0.f;                 // Digital: vintage (coarse) to modern
-    double stages = 256.0 * pow(2.0, 4.0 * t);                                // BBD: the number of stages sets its clock
-    double bbdInc = Min(1.0, stages / (2.0 * T / sr) / sr);
-    float hiss = model == 2 ? DbG(-84.f + 34.f * t) : 0.f;
-    double winc = 0.55 / sr, finc = 6.3 / sr;
-    int fade = Max(1, (int)(0.005 * sr));
-    const double T1 = T;
-    const int xfLen = Max(1, (int)(0.02 * sr));
-    if (Tcur < 0) Tcur = T1;
+    if (model != kModel || t != kTone) { design(model, t); kModel = model; kTone = t; }
+    const double wd = model ? 171.0 * (1 - t) * (1 - t) * (1 - t) * sr / 44100.0 : 0.0;   // wobble depth (samples)
+    const float hiss = model == 1 ? kHissB : model == 2 ? kHissB * 1.396f : 0.f;   // (B.B.D. -77.8 dBFS rms, Tape -74.9)
+    const int fade = Max(1, (int)(0.005 * sr)), xfLen = Max(1, (int)(0.02 * sr));
+    if (Tcur < 0) Tcur = T;
     for (int i = 0; i < n; i++) {
-      if (xf == 0 && fabs(T1 - Tcur) > 0.5) { Tnew = T1; xf = xfLen; }
+      if (xf == 0 && fabs(T - Tcur) > 0.5) { Tnew = T; xf = xfLen; }
       const float xa = xf > 0 ? 1.f - (float)xf / xfLen : 0.f;
-      T = Tcur;
-      double d = T, dn = Tnew, wf = 1;
-      if (model == 2) {   // Tape: wow and flutter
-        wow += winc; flut += finc; wow -= floor(wow); flut -= floor(flut);
-        wf = 1 + t * (0.003 * sin(kTwoPi * wow) + 0.0008 * sin(kTwoPi * flut));
-        d *= wf;
+      double w = 0;
+      if (wd > 0) {   // asymmetric triangle: up over 78 % of the cycle, down over 22 %
+        wph += wrate / sr;
+        wph -= floor(wph);
+        w = wd * (wph < 0.78 ? wph / 0.78 : (1 - wph) / 0.22);
       }
-      float w = 1;
-      if (rev) {   // Direction: each slice of the line plays backwards
+      double d = Tcur + w, dn = Tnew + w;
+      float g = 1;
+      if (rev) {   // reverse: slices of twice the delay, each played backwards (a new time starts with the next slice)
+        double Ls = Min(2 * Tcur, ((double)dl[0].size() - 16 - wd) * 0.5);
         rc += 1;
-        if (rc >= T) rc -= T;
-        d = 2 * rc + 1;
-        w = Min(1.f, Min((float)rc / fade, (float)(T - rc) / fade));
+        if (rc >= Ls) {
+          if (xf > 0) { Tcur = Tnew; xf = 0; Ls = Min(2 * Tcur, ((double)dl[0].size() - 16 - wd) * 0.5); }
+          rc = fmod(rc, Ls);
+        }
+        d = 2 * rc + 1 + w;
+        g = Clamp(Min((float)rc / fade, (float)(Ls - rc) / fade), 0.f, 1.f);
       }
-      d = Clamp(d, 1.0, (double)dl[0].size() - 8);
-      float o[2] = {dl[0].at(d) * w, dl[1].at(d) * w};
+      d = Clamp(d, 2.0, (double)dl[0].size() - 8);
+      float o[2] = {At4(dl[0], d) * g, At4(dl[1], d) * g};
       if (xf > 0) {
-        if (rev) { Tcur = Tnew; xf = 0; }   // (reversed slices: the new length starts with the next slice)
-        else {
-          dn = Clamp(dn * wf, 1.0, (double)dl[0].size() - 8);
-          for (int c = 0; c < 2; c++) o[c] += xa * (dl[c].at(dn) - o[c]);
+        if (!rev) {
+          dn = Clamp(dn, 2.0, (double)dl[0].size() - 8);
+          for (int c = 0; c < 2; c++) o[c] += xa * (At4(dl[c], dn) - o[c]);
           if (--xf == 0) Tcur = Tnew;
         }
       }
       if (!freeze) {
-        bool takeB = false;
-        if (model == 1) { bbdPh += bbdInc; if (bbdPh >= 1) { bbdPh -= 1; takeB = true; } }
+        bool take = true;
+        if (model == 0 && dec > 1) { take = ++decC >= dec; if (take) decC = 0; }
         for (int c = 0; c < 2; c++) {
           float y = o[c];
-          if (model == 1) { if (takeB || bbdInc >= 1) hold[c] = y; y = hold[c]; }   // the BBD's clock (aliasing at low settings)
-          y = tone.lp(y, c);
-          if (model == 0 && t < 0.99f) y = roundf(y * bits) / bits;
-          if (model != 0) y = tanhf(y * 1.1f) / 1.1f;
+          if (model == 0) {
+            if (take) hold[c] = y;   // the held sample (no anti-alias filter, as designed)
+            const float h = tanhf(0.836f * hold[c]) / 0.836f;
+            y = 0.0353f * (prev[c] + h) + 0.9294f * h;   // (a gentle top-end loss on every pass)
+            prev[c] = h;
+          } else {
+            y = atanf(2.9f * y) / 2.9f;
+            y = lpB.run(lpA.run(lpT.run(y, c), c), c);
+            ns[c] += kN * (lpN.run(rng.white(), c) - ns[c]);
+            y += hiss * (float)ns[c];
+          }
           o[c] = y;
         }
       }
-      float in = (L[i] + R[i]) * 0.5f;
       if (freeze) {   // hold the line's contents: no input, no decay
-        dl[0].push(dl[0].at(T)); dl[1].push(dl[1].at(T));
+        const int tf = Max(1, (int)lround(Tcur));   // (whole samples: a fractional read would dull the loop every pass)
+        dl[0].push(dl[0].tap(tf)); dl[1].push(dl[1].tap(tf));
       } else if (pong) {
-        dl[0].push(Flush(in + fb * o[1]));
-        dl[1].push(Flush(fb * o[0]));
+        float in = (L[i] + R[i]) * 0.5f;
+        dl[0].push((float)Flush(in + fbg * o[1]));
+        dl[1].push((float)Flush(fbg * o[0]));
       } else {
-        dl[0].push(Flush(L[i] + fb * o[0]));
-        dl[1].push(Flush(R[i] + fb * o[1]));
+        dl[0].push((float)Flush(L[i] + fbg * o[0]));
+        dl[1].push((float)Flush(R[i] + fbg * o[1]));
       }
-      if (hiss > 0) { o[0] += hiss * rng.white(); o[1] += hiss * rng.white(); }
       L[i] = o[0];
       R[i] = o[1];
     }
   }
-  void reset() override { dl[0].clear(); dl[1].clear(); tone.clear(); rc = 0; Tcur = -1; xf = 0; wow = flut = bbdPh = 0; hold[0] = hold[1] = 0; rng = Rng(); dc.clear(); }   // (10.74: wow, flutter, hiss from their start)
+  void reset() override {
+    dl[0].clear(); dl[1].clear(); rc = 0; Tcur = -1; xf = 0; wph = 0; hold[0] = hold[1] = prev[0] = prev[1] = 0; decC = 0;
+    ns[0] = ns[1] = 0; rng = Rng(); rngW = Rng(); rngW.s = 777; newRate(); kModel = -1;
+    BiquadT<double>* bq[4] = {&lpT, &lpA, &lpB, &lpN};
+    for (BiquadT<double>* b : bq) { b->z1[0] = b->z1[1] = b->z2[0] = b->z2[1] = 0; }
+  }
 };
 
 // ================================================================ Reverb

@@ -343,8 +343,8 @@ static const FxDef kDefs[FX_TYPES] = {
       {"Linked", "Mono Link Left And Right", FK_BOOL, 0, 1, 1, false, nullptr, 145, 110, 50}},
      250, 0},
     {"Drum Dynamics", 4,   // (9.75: the design's SChain button - new, last)
-     {{"Attack", "Attack", FK_PCT, 0, 1, 0.27f, false, nullptr, 92, 57, 50},
-      {"Sustain", "Sustain", FK_PCT, 0, 1, 0.72f, false, nullptr, 197, 57, 50},
+     {{"Attack", "Attack", FK_PCT, 0, 1, 0.5f, false, nullptr, 92, 57, 50},     // (10.100: 50 % = no change, as designed)
+      {"Sustain", "Sustain", FK_PCT, 0, 1, 0.75f, false, nullptr, 197, 57, 50},
       {"Fast", "Enable Faster Envelopes", FK_BOOL, 0, 1, 0, false, nullptr, 145, 138, 50},
       {"SChain", "Use A Merged Mono Sidechain For Each Channel", FK_BOOL, 0, 1, 0, false, nullptr, 145, 113, 50}},
      250, 0},

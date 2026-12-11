@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+10.100  (11 December 2026)
+
+- Drum Dynamics rebuilt as designed: Attack shapes the start of each hit (boost or cut, longer as it goes up), Sustain
+  shapes the tail, Fast slows the sustain stage down; both knobs do nothing at 50 %. Defaults now 50 % / 75 %. Presets
+  saved with Attack, Sustain and Fast all at 0 load the defaults, as designed.
+- Bloom rebuilt as designed: Digital (lower Tone = a lower sample rate, no filtering), B.B.D. and Tape (a darker tone
+  as Tone goes down, a slow wobble that grows below Tone 1, a little hiss - more on Tape), each channel its own echo,
+  the feedback curve and runaway point, Reverse playing slices of twice the delay. Synced times pick the note the
+  knob reaches.
+
 10.99  (11 December 2026)
 
 - Amber Chorus: Bright switches to one wider tone for every year setting, as designed (closer tone and level).
