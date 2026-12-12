@@ -666,12 +666,16 @@ float Canvas::textWidth(int font, const char* s) {
 }
 
 void Canvas::textBox(int font, Rect r, const char* s, u32 c, int align) {
+  // 11.10: above 100 % the scaled faces sit a little lower in their box (their ascent rounds up), so the clip reaches
+  // down by the face's descent - g, p, y were cut in 12 px caption boxes at 125 / 135 / 200 %. 100 % is unchanged.
+  Rect cr = r;
+  if (sc > 1.001f) cr.h += Fnt(font).desc;
   int lh = lineHeight(font);
   int y = r.y + (r.h - lh) / 2 + (Fnt(font).desc > 2 ? 1 : 0);
   float tw = textWidth(font, s);
   if (tw <= r.w) {
     float x = align == ALIGN_LEFT ? r.x : (align == ALIGN_CENTER ? r.x + (r.w - tw) * 0.5f : r.r() - tw);
-    pushClip(r);
+    pushClip(cr);
     text(font, floorf(x), y, s, c);
     popClip();
     return;
@@ -692,7 +696,7 @@ void Canvas::textBox(int font, Rect r, const char* s, u32 c, int align) {
     w += aw;
   }
   buf[n] = 0;
-  pushClip(r);
+  pushClip(cr);
   float x = align == ALIGN_RIGHT ? r.r() - (w + dw) : (align == ALIGN_CENTER ? r.x + (r.w - w - dw) * 0.5f : r.x);
   x += text(font, floorf(x), y, buf, c);
   text(font, x, y, dots, c);

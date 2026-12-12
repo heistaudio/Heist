@@ -8995,6 +8995,7 @@ void App::drawPrefs() {
     int r = dropdown(HashId("pf.scale"), Rect(cx, ry, dw, 20), cur, it, 11);
     if (r >= 0 && vals[r] != settings.uiPct) {   // 9.87 (as designed): it asks whether to keep the new size
       scaleAskFrom = settings.uiPct;
+      scaleAskT0 = NowSeconds();
       settings.uiPct = vals[r];
       ch = true;
       wantW = W; wantH = H;
@@ -9049,7 +9050,17 @@ void App::drawPrefs() {
     in.mx = hold.mx; in.my = hold.my; in.pressed[0] = hold.pressed; in.down[0] = hold.down; in.released[0] = hold.released;
     in.dbl = hold.dbl; in.wheel = hold.wheel;
     cancel = done = false;
-    Rect q(W / 2 - 130, H / 2 - 38, 260, 76);
+    bool yes = false, no = false;
+    // 11.10 (as designed): the system's own "Confirm:" box where there is one, asked once the window shows the new size
+    // (placed by the system, so it stays on screen even when the window is bigger than the screen)
+    if (askYesNo) {
+      if (cv.si == ScaleIndex(Clamp(settings.uiPct, 100, 300)) && !wantW && NowSeconds() - scaleAskT0 > 0.35) {   // (after the list's fade-out)
+        if (askYesNo(platform, "Confirm:", "Do you want to keep this UI scaling ratio?")) yes = true; else no = true;
+      }
+    } else {
+    // the box in the window: kept inside the part of the window on screen
+    int qx = Min(W / 2 - 130, (int)(maxW / cv.sc) - 280), qy = Min(H / 2 - 38, (int)(maxH / cv.sc) - 90);
+    Rect q(Max(10, qx), Max(10, qy), 260, 76);
     if (Col.decor == DECOR_HEAT) HeatDialog(cv, q, false); else
     if (Col.decor == DECOR_BRICKS) BricksDialog(cv, q, false); else
     if (Col.decor == DECOR_ARCADE) ArcadeDialog(cv, q, false); else {
@@ -9058,11 +9069,12 @@ void App::drawPrefs() {
     cv.rrectStroke(q, 4, 1, Col.menuEdge);
     }
     cv.textBox(FONT_NORMAL, Rect(q.x, q.y + 12, q.w, 20), "Do you want to keep this UI scaling ratio?", Col.boxInk, ALIGN_CENTER);
-    bool yes = btn(HashId("pf.scale.yes"), Rect(q.x + 55, q.y + 44, 70, 20), "Yes", false, true, nullptr, FONT_NORMAL);
-    bool no = btn(HashId("pf.scale.no"), Rect(q.x + 135, q.y + 44, 70, 20), "No", false, true, nullptr, FONT_NORMAL);
+    yes = btn(HashId("pf.scale.yes"), Rect(q.x + 55, q.y + 44, 70, 20), "Yes", false, true, nullptr, FONT_NORMAL);
+    no = btn(HashId("pf.scale.no"), Rect(q.x + 135, q.y + 44, 70, 20), "No", false, true, nullptr, FONT_NORMAL);
     for (int k = 0; k < in.nkeys; k++) {
       if (in.keys[k] == KEY_ENTER) yes = true;
       if (in.keys[k] == KEY_ESC) no = true;
+    }
     }
     in.nkeys = 0;
     if (no) { settings.uiPct = scaleAskFrom; wantW = W; wantH = H; settings.save(); }

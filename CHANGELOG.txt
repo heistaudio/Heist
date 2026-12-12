@@ -1,6 +1,14 @@
 Heist - changelog
 =================
 
+11.11  (12 December 2026)
+
+- UI scaling: the small captions (under the Pattern toolbar and elsewhere) no longer lose the tails of g, p and y at
+  125, 135 and 200 %. 100 % is unchanged.
+- "Do you want to keep this UI scaling ratio?" is now asked in the system's own Confirm box, as designed, once the
+  window shows the new size - so it can always be answered, also when the window is bigger than the screen (250 /
+  300 % on a 1080p display). Without a system box (Linux with no dialog tool), Heist's own box stays on the screen.
+
 11.10  (12 December 2026)
 
 - Windows display scaling: Heist no longer follows it, as designed - the window opens at 1400 x 851 whatever the display

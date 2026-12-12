@@ -689,6 +689,7 @@ struct App {
   bool exKeepLoop = false, exKeepCrop = true;
   int exKeepShot[4] = {};                   // 10.74: the one-shot settings (Velocity, fx, sends, AutoCrop) and Tail
   float exKeepShotTail = 2;
+  double scaleAskT0 = 0;             // 11.11: when the step was chosen - the system box asks once the list has faded
   int scaleAskFrom = -1;             // UI scaling changed from this % - "Do you want to keep this UI scaling ratio?"
   void prefsTake();
   void prefsPutBack();
