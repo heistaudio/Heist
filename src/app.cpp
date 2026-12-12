@@ -353,9 +353,15 @@ void App::drawResizeGrip() {
 }
 
 void App::setSize(int w, int h) {
-  W = Max((int)MINW, w);
-  H = Max((int)MINH, h);
-  cv.resize(W, H, ScaleIndex(Clamp(settings.uiPct * Max(100, dpiPct) / 100, 50, 300)));   // 9.27: Preferences > UI scaling (9.35: x the display's)
+  reqW = Max((int)MINW, w); reqH = Max((int)MINH, h);
+  int si = ScaleIndex(Clamp(settings.uiPct * Max(100, dpiPct) / 100, 50, 300));   // 9.27: Preferences > UI scaling (9.35: x the display's)
+  // 11.9: the window fits the screen - the layout first made smaller (down to the smallest), and only if even that is
+  //   too big, a smaller scaling (at 150 % or 200 % on a 1920 x 1080 display the default size was bigger than the screen,
+  //   the grip out of reach)
+  while (si > 0 && (MINW * kUiScales[si] > maxW || MINH * kUiScales[si] > maxH)) si--;
+  W = Max((int)MINW, Min(w, (int)(maxW / kUiScales[si])));
+  H = Max((int)MINH, Min(h, (int)(maxH / kUiScales[si])));
+  cv.resize(W, H, si);
   in.scale = cv.sc;
   firstFrame = true;
 }
@@ -412,7 +418,7 @@ void App::helpMenuResult(u32 id) {
     settings.winW = BW; settings.winH = BH;
     settings.save();
   } else if (r == base + 1) {
-    if (settings.uiPct != 100) { settings.uiPct = 100; settings.save(); wantW = W; wantH = H; }
+    if (settings.uiPct != 100) { settings.uiPct = 100; settings.save(); wantW = reqW; wantH = reqH; }
   } else if (r == base + 2) {
     midiCon = true;
     mcRead = AtomicLoad(&p->midiLogHead);   // (it lists what comes in from now on)
@@ -8854,7 +8860,7 @@ void App::prefsPutBack() {   // Cancel: everything as it was when the panel open
     undoTrim(undoS, nUndo, undoLimit()); undoTrim(redoS, nRedo, undoLimit());
   }
   if (settings.theme != k.theme) { settings.theme = k.theme; SetTheme(k.theme); }
-  if (settings.uiPct != k.uiPct) { settings.uiPct = k.uiPct; wantW = W; wantH = H; }
+  if (settings.uiPct != k.uiPct) { settings.uiPct = k.uiPct; wantW = reqW; wantH = reqH; }
   if (!(settings.docsPath == k.docsPath.c())) { settings.docsPath = k.docsPath; gDocsPath = k.docsPath; }
   settings.save();
   p->prefsFrom(settings);
@@ -8996,7 +9002,7 @@ void App::drawPrefs() {
       scaleAskFrom = settings.uiPct;
       settings.uiPct = vals[r];
       ch = true;
-      wantW = W; wantH = H;
+      wantW = reqW; wantH = reqH;
     }
     ry += 24;
   }
@@ -9064,7 +9070,7 @@ void App::drawPrefs() {
       if (in.keys[k] == KEY_ESC) no = true;
     }
     in.nkeys = 0;
-    if (no) { settings.uiPct = scaleAskFrom; wantW = W; wantH = H; settings.save(); }
+    if (no) { settings.uiPct = scaleAskFrom; wantW = reqW; wantH = reqH; settings.save(); }
     if (yes || no) scaleAskFrom = -1;
   }
   if (cancel) prefsPutBack();

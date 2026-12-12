@@ -92,6 +92,7 @@ struct App {
   static const int BW = 1400, BH = 851;   // 9.18: the layout as designed (the default size); bigger windows stretch it
   static const int MINW = 1160, MINH = 665;   // 10.41: the smallest window, as designed (measured): the grid and browser shorter, the right side cut off
   int W = BW, H = BH;                      // the window now (logical pixels)
+  int reqW = BW, reqH = BH;                // 11.9: the size asked for (W, H may be smaller to fit the screen)
   // the window's size in pixels (the saved logical size times the UI scaling)
   static void SavedSize(int* w, int* h) {
     Settings s;

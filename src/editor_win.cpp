@@ -544,16 +544,8 @@ struct WinEditor : Editor {
     if (!hwnd) return false;
     xwW = w; xwH = h;   // 10.44: (the size it really has)
     homeParent = (HWND)parent;
-    if (followDpi()) { applySize(app->W, app->H); }
-    {   // the grip can go up to the monitor's work area
-      MONITORINFO mi;
-      memset(&mi, 0, sizeof mi);
-      mi.cbSize = sizeof mi;
-      if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
-        app->maxW = (mi.rcWork.right - mi.rcWork.left) - 16;
-        app->maxH = (mi.rcWork.bottom - mi.rcWork.top) - 60;
-      }
-    }
+    readScreen();
+    if (followDpi() || w > app->maxW || h > app->maxH || app->W != app->reqW || app->H != app->reqH) { applySize(app->reqW, app->reqH); }   // (11.9: made to fit the screen - and the size asked for back on a bigger one)
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)this);
     DragAcceptFiles(hwnd, TRUE);
     // 10.37: the text box for typing (off the window's edge) and the hook for the keys Heist keeps
@@ -619,6 +611,23 @@ struct WinEditor : Editor {
   }
 
   // 9.18: a new window size (the grip): the canvas, this window, then the host's frame
+  // the monitor's work area: the grip can go up to it, and the window is kept inside it (11.9). In this window's own
+  // pixels (11.9): read in the window's DPI awareness, which can differ from the host thread's
+  void readScreen() {
+    typedef HANDLE(WINAPI * SetCtxFn)(HANDLE);
+    typedef HANDLE(WINAPI * WinCtxFn)(HWND);
+    static SetCtxFn setCtx = (SetCtxFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
+    static WinCtxFn winCtx = (WinCtxFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowDpiAwarenessContext");
+    HANDLE oldCtx = setCtx && winCtx && hwnd ? setCtx(winCtx(hwnd)) : nullptr;
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+      app->maxW = (mi.rcWork.right - mi.rcWork.left) - 16;
+      app->maxH = (mi.rcWork.bottom - mi.rcWork.top) - 60;
+    }
+    if (oldCtx) setCtx(oldCtx);
+  }
   // 9.35: the window's DPI -> the App's scaling; true if it changed
   bool followDpi() {
     typedef UINT(WINAPI * GetDpiFn)(HWND);
@@ -1003,7 +1012,8 @@ struct WinEditor : Editor {
         return 0;
       case WM_SIZE: break;
       case 0x02E0: case 0x02E3:   // WM_DPICHANGED / WM_DPICHANGED_AFTERPARENT (9.35: moved to a display with other scaling)
-        if (followDpi()) { app->wantW = app->W; app->wantH = app->H; }
+        readScreen();   // (11.9: the new display's work area)
+        if (followDpi()) { app->wantW = app->reqW; app->wantH = app->reqH; }
         return 0;
       case WM_ERASEBKGND: return 1;
       case WM_SETCURSOR:

@@ -1,6 +1,13 @@
 Heist - changelog
 =================
 
+11.9  (12 December 2026)
+
+- Windows display scaling: the window now opens inside the screen. At 150 % or 200 % on a 1920 x 1080 display it was
+  bigger than the screen (the resize grip out of reach); now the layout is made smaller first, and only if even the
+  smallest layout doesn't fit is the scaling stepped down (on a 1080p display with a taskbar, 150 % and 200 % show at
+  125 %). The saved size comes back on a bigger screen, and after a Preferences scaling that didn't fit is undone.
+
 11.8  (12 December 2026)
 
 - VST3: the plug-in factory now also offers the newer factory interface (class info as Unicode text), as most VST3
