@@ -1,6 +1,13 @@
 Heist - changelog
 =================
 
+11.6  (12 December 2026)
+
+- Hall, Plate, Room and Reverb: more knob combinations measured as designed (Hall Size with Spread and finer Shape with
+  Spread, Room Time with Size, Plate Size with Spread, Reverb Room Size with Decay). Settings between the measured ones
+  are closer: Hall Shape .7 with Spread .7 now within 2.7 dB of the design's early shape (was 7 dB), and Reverb with a
+  small Room and long Decay within about 1 dB in level (was up to 3 dB).
+
 11.5  (12 December 2026)
 
 - Tin Can Verb rebuilt as designed: two small comb-and-all-pass reverbs (one a side) with the design's exact lengths -
