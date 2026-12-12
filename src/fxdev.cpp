@@ -790,10 +790,12 @@ struct FxEnvShaper : FxDsp {
 // 11.0 (as designed, measured on bursts, steps, decays and re-hits, -40 .. 0 dBFS): two shapers in dB, adding.
 //  Attack (50 % = none): a peak follower of |x| (instant rise, 131 ms fall); a slower level rises toward it (its time
 //   set by Attack: 4 ms at 0 to 20 ms at 100 %), never more than 20.6 dB below it, and drops with it (5 ms). The gain is
-//   c(Attack) x the gap (cuts grow a little faster than the gap). The same for every level.
-//  Sustain (50 % = none): a peak of |x| held 14 ms, followed down in dB (31 ms); a held level above it falls 17 dB/s
-//   plus 1.4 x the gap per second; gain = c(Sustain) x (gap - 2.15 dB), a boost bending over (knee 8.6 dB). Fast: the
-//   sustain stage holds 0.24 s / 0.43 s and follows far more slowly (attack unchanged).
+//   c(Attack) x the gap (cuts grow a little faster than the gap). The same for every level up to -3.5 dBFS; above it
+//   the slower level aims 3 x (level + 3.5) dB above the peak, so loud hits end sooner (11.1).
+//  Sustain (50 % = none): a peak of |x| held 16 ms, followed down in dB (43 ms); a held level above it falls 21 dB/s
+//   plus 2.0 x the gap per second; gain = c(Sustain) x (gap - 0.67 dB), a boost bending over (knee 9.1 dB) (11.1: refitted
+//   with slow decays). Fast: the sustain stage holds 0.24 s / 0.43 s and follows far more slowly (attack unchanged).
+//  Each stage's boost stops at +18 dB (both together can go higher) (11.1).
 struct FxDrumDyn : FxDsp {
   struct Ch {
     double ef = 0, ls = -200;                       // attack: peak follower, slower level
@@ -817,9 +819,10 @@ struct FxDrumDyn : FxDsp {
     double ga = 0;
     if (lf > q.ls) {
       if (q.ls < lf - 20.63) q.ls = lf - 20.63;
-      q.ls += (lf - q.ls) * ku;
+      q.ls += (lf + (lf > -3.5 ? 3.0 * (lf + 3.5) : 0.0) - q.ls) * ku;   // (above -3.5 dBFS the slower level aims above the peak level, so loud hits end sooner - measured)
+      if (q.ls > lf) q.ls = lf;
       const double D = lf - q.ls;
-      ga = ca >= 0 ? ca * D : ca * D * (1 + 0.0494 * D);
+      ga = ca >= 0 ? Min(ca * D, 18.0) : ca * D * (1 + 0.0494 * D);   // (each stage's boost stops at +18 dB, measured)
     } else q.ls += (lf - q.ls) * kR;
     // sustain
     if (x >= q.pk) { q.pk = x; q.hc = 0; }
@@ -832,7 +835,7 @@ struct FxDrumDyn : FxDsp {
       if (q.ps < q.lf) q.ps = q.lf;
     }
     const double D = Max(0.0, q.ps - q.lf - u.d0);
-    q.gs = u.c >= 0 ? u.c * D / (1 + D / u.dc) : u.c * D * (1 + u.cut2 * D);
+    q.gs = u.c >= 0 ? Min(u.c * D / (1 + D / u.dc), 18.0) : u.c * D * (1 + u.cut2 * D);
     return ga + q.gs;
   }
   double caS = 1e9, csS = 1e9;   // the attack / sustain factors, glided (a knob jump would step the gain)
@@ -869,9 +872,9 @@ FxDrumDyn::Sus FxDrumDyn::sus(bool fast, float s) const {
   // fitted (Fast off / on): hold, dB fall time, held level's fall (dB/s) and hold, boost knee, cut curve, the held level's
   // extra fall per dB of gap (/s), dead zone (dB); c(Sustain) at 0 .. 1
   static const float sk[13] = {0, .1f, .2f, .25f, .3f, .4f, .5f, .6f, .7f, .75f, .8f, .9f, 1};
-  static const float c0[13] = {-2.9526f, -1.8733f, -1.2697f, -0.8255f, -0.7595f, -0.3f, 0, 0.6387f, 1.2688f, 1.6755f, 1.8061f, 2.289f, 2.841f},
+  static const float c0[13] = {-3.012f, -2.02f, -1.30f, -1.017f, -0.784f, -0.357f, 0, 0.653f, 1.24f, 1.558f, 1.774f, 2.27f, 2.81f},
                      c1[13] = {-2.7331f, -2.118f, -1.503f, -1.1954f, -0.956f, -0.478f, 0, 0.630f, 1.261f, 1.5762f, 1.838f, 2.362f, 2.887f};
-  static const double P0[8] = {0.0137, 0.0311, 17.37, 0, 8.578, 0, 1.4115, 2.1545}, P1[8] = {0.242, 0.7925, 57.99, 0.4258, 7.99, 0, 0, 0};
+  static const double P0[8] = {0.0162, 0.0431, 21.19, 0, 9.12, 0, 1.966, 0.67}, P1[8] = {0.242, 0.7925, 57.99, 0.4258, 7.99, 0, 0, 0};
   const double* P = fast ? P1 : P0;
   Sus u;
   u.hold = P[0] * sr; u.kf = 1 - exp(-1.0 / (P[1] * sr)); u.dr = P[2] / sr; u.hpn = P[3] * sr; u.dc = P[4]; u.cut2 = P[5]; u.kp = P[6] / sr; u.d0 = P[7];
@@ -1862,14 +1865,15 @@ struct FxFreezer : FxDsp {   // Gate on: record Loop Length beats, then loop its
 };
 
 // 11.0 (as designed, measured): Bloom. Each channel feeds its own line (no mono sum); the repeats go back in at
-// 1.54 x Feedback^2 on Digital, 1.45 x on the others (unity near 0.81; above that they grow until the model's saturation holds them). Time: 31.25 ms x 2^(7 x
+// 1.54 x Feedback^2 on Digital, 1.50 x on the others (unity near 0.81; above that they grow until the model's saturation holds them). Time: 31.25 ms x 2^(7 x
 // the knob) up to 4 s, or a note. Digital: the line's output is held for 4 / 3 / 2 / 1 samples by Tone (no anti-alias
 // filter, as designed), a gentle top-end loss, a soft tanh. B.B.D. and Tape: a low pass whose corner follows Tone (5.0 kHz
 // at 0 to 15.8 kHz at 1) under two fixed sections near the top, a stronger soft saturation (atan), a slow asymmetric wobble
 // of the delay (rising 78 % of a cycle, falling 22 %; 171 x (1 - Tone)^3 samples peak to peak; a cycle of 0.5 - 1.6 s, new
-// for each hit) and a little dark hiss in the loop (Tape louder). Reverse: each slice of twice the delay plays backwards.
+// for each hit) and a little dark hiss in the loop that follows the wobble's (1 - Tone)^3 (the same on both). Reverse: each
+// slice of twice the delay plays backwards.
 struct FxBloom : FxDsp {
-  static constexpr float kHissB = 0.00055f;
+  static constexpr float kHissB = 0.000585f;
   DelayLine dl[2];
   static float At4(const DelayLine& l, double delay) {   // 4-point Hermite read (a linear read dulls every repeat)
     double rp = l.w - delay;
@@ -1888,7 +1892,8 @@ struct FxBloom : FxDsp {
   int xf = 0;
   FxBloom(double s) { sr = s; rngW.s = 777; dl[0].init((int)(s * 8.4)); dl[1].init((int)(s * 8.4)); kN = 1 - exp(-kTwoPi * 6000.0 / s); lpN.set(0, s, Min(4000.0, s * 0.45), 0.7071); newRate(); }
   void newRate() { wrate = 1.0 / (0.5 * pow(3.2, rngW.white() * 0.5 + 0.5)); }   // (a cycle of 0.5 - 1.6 s, log-even)
-  void retrig() override { newRate(); }
+  bool hissOn = false;   // (the design's hiss starts with the first hit after a reset, measured)
+  void retrig() override { newRate(); hissOn = true; }
   void design(int model, float t) {
     static const float fcT[11] = {5048, 5057, 5126, 5317, 5691, 6304, 7223, 8476, 10041, 13259, 15802};   // Tone 0 .. 1 in tenths
     float x = Clamp(t, 0.f, 1.f) * 10.f;
@@ -1909,11 +1914,12 @@ struct FxBloom : FxDsp {
     float t = Clamp(p[1], 0.f, 1.f);
     double T = p[3] > 0.5f ? kFxNoteBeats[Clamp((int)lroundf(p[2]), 0, kFxNotes - 1)] * 60.0 / Max(20.0, tempo) * sr : p[8] * 0.001 * sr;
     T = Clamp(T, 4.0, sr * 4.0);
-    float fb = Clamp(p[4], 0.f, 1.f), fbg = (model ? 1.45f : 1.54f) * fb * fb;
+    float fb = Clamp(p[4], 0.f, 1.f), fbg = (model ? 1.50f : 1.54f) * fb * fb;
     bool freeze = p[5] > 0.5f, rev = p[6] > 0.5f, pong = p[7] > 0.5f;
     if (model != kModel || t != kTone) { design(model, t); kModel = model; kTone = t; }
     const double wd = model ? 171.0 * (1 - t) * (1 - t) * (1 - t) * sr / 44100.0 : 0.0;   // wobble depth (samples)
-    const float hiss = model == 1 ? kHissB : model == 2 ? kHissB * 1.396f : 0.f;   // (B.B.D. -77.8 dBFS rms, Tape -74.9)
+    if (!hissOn && model) for (int i = 0; i < n && !hissOn; i++) hissOn = L[i] != 0.f || R[i] != 0.f;   // (or with the first sound, on an aux / master)
+    const float hiss = model && hissOn ? kHissB * (1 - t) * (1 - t) * (1 - t) : 0.f;   // (-77.5 dBFS rms at Tone 0, falling as (1 - Tone)^3 like the wobble; none at 1)
     const int fade = Max(1, (int)(0.005 * sr)), xfLen = Max(1, (int)(0.02 * sr));
     if (Tcur < 0) Tcur = T;
     for (int i = 0; i < n; i++) {
@@ -1959,22 +1965,23 @@ struct FxBloom : FxDsp {
           } else {
             y = atanf(2.9f * y) / 2.9f;
             y = lpB.run(lpA.run(lpT.run(y, c), c), c);
-            ns[c] += kN * (lpN.run(rng.white(), c) - ns[c]);
-            y += hiss * (float)ns[c];
           }
           o[c] = y;
         }
       }
+      float hs[2] = {0, 0};   // the hiss goes into the line (it comes out a delay later, as designed)
+      if (hiss > 0)
+        for (int c = 0; c < 2; c++) { ns[c] += kN * (lpN.run(rng.white(), c) - ns[c]); hs[c] = hiss * (float)ns[c]; }
       if (freeze) {   // hold the line's contents: no input, no decay
         const int tf = Max(1, (int)lround(Tcur));   // (whole samples: a fractional read would dull the loop every pass)
         dl[0].push(dl[0].tap(tf)); dl[1].push(dl[1].tap(tf));
       } else if (pong) {
         float in = (L[i] + R[i]) * 0.5f;
-        dl[0].push((float)Flush(in + fbg * o[1]));
-        dl[1].push((float)Flush(fbg * o[0]));
+        dl[0].push((float)Flush(in + hs[0] + fbg * o[1]));
+        dl[1].push((float)Flush(hs[1] + fbg * o[0]));
       } else {
-        dl[0].push((float)Flush(L[i] + fbg * o[0]));
-        dl[1].push((float)Flush(R[i] + fbg * o[1]));
+        dl[0].push((float)Flush(L[i] + hs[0] + fbg * o[0]));
+        dl[1].push((float)Flush(R[i] + hs[1] + fbg * o[1]));
       }
       L[i] = o[0];
       R[i] = o[1];
@@ -1982,7 +1989,7 @@ struct FxBloom : FxDsp {
   }
   void reset() override {
     dl[0].clear(); dl[1].clear(); rc = 0; Tcur = -1; xf = 0; wph = 0; hold[0] = hold[1] = prev[0] = prev[1] = 0; decC = 0;
-    ns[0] = ns[1] = 0; rng = Rng(); rngW = Rng(); rngW.s = 777; newRate(); kModel = -1;
+    ns[0] = ns[1] = 0; rng = Rng(); rngW = Rng(); rngW.s = 777; newRate(); kModel = -1; hissOn = false;
     BiquadT<double>* bq[4] = {&lpT, &lpA, &lpB, &lpN};
     for (BiquadT<double>* b : bq) { b->z1[0] = b->z1[1] = b->z2[0] = b->z2[1] = 0; }
   }

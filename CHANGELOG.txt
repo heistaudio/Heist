@@ -1,6 +1,14 @@
 Heist - changelog
 =================
 
+11.1  (11 December 2026)
+
+- Drum Dynamics: loud hits (above about -3.5 dBFS) end their attack sooner, as designed; each stage's boost stops at
+  +18 dB; the sustain stage follows slow decays more closely.
+- Bloom: the B.B.D. / Tape hiss follows Tone (strongest at 0, none at 1, the same on both), goes into the echo line and
+  starts with the first hit, as designed. B.B.D. / Tape feedback a little stronger (runs away from about 0.84, as
+  designed).
+
 11.0  (11 December 2026)
 
 - Drum Dynamics rebuilt as designed: Attack shapes the start of each hit (boost or cut, longer as it goes up), Sustain
