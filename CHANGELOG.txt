@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.5  (12 December 2026)
+
+- Tin Can Verb rebuilt as designed: two small comb-and-all-pass reverbs (one a side) with the design's exact lengths -
+  Decay sets the size, Size the feedback, Damping a low pass in the feedback, Pinch and Squeeze the spread of the
+  lengths. It now has the original's metallic ring, decay and stereo image; projects and presets are unchanged.
+
 11.4  (12 December 2026)
 
 - Audio Freezer rebuilt as designed: a hit (or Gate) starts recording and the loop never stops; Loop Length's last steps
