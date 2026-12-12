@@ -1795,73 +1795,84 @@ struct FxPhaseMod : FxDsp {
   void reset() override { for (double& x : ph) x = 0; ev = 0; betaRun = -1; }
 };
 
-struct FxFreezer : FxDsp {   // Gate on: record Loop Length beats, then loop its grains
+// 11.4 (as designed, measured): the Audio Freezer. Gate on (or a hit while it is on): a buffer records the input; the
+// loop is Loop Length (a note: 1/64T .. 8 bars) of it and never stops. Grains of Grain Length (a note) start one after
+// the other; grain k reads from (k x Speed x Grain x |Scratch|) into the loop at the rate Scratch (-1 .. 1: backwards ..
+// forwards), forwards from there or backwards from as far before the loop's end; the grains' starts wrap at Loop Length x |Scratch|,
+// the read round the whole loop. What is not recorded yet stays silent (forwards at full rate plays the input as it comes in). Smooth fades
+// each grain in over the previous one.
+struct FxFreezer : FxDsp {
   float* buf[2] = {nullptr, nullptr};
-  int cap = 0, len = 0, wpos = 0;
-  bool gate = false, rec = false, filled = false;
-  double gpos = 0, ph = 0, oph = 0;
-  int gIdx = 0, oIdx = 0, xf = 0, xfLen = 1;
+  int cap = 0;
+  bool gate = false, on = false, hit = false, armed = false;
+  double m = 0;   // samples since the recording started
   FxFreezer(double s) {
     sr = s;
-    cap = (int)(s * 32) + 8;   // 32 s (8 notes at 60 bpm)
+    cap = (int)(s * 64) + 8;   // 64 s (32 beats at 30 bpm)
     for (int c = 0; c < 2; c++) buf[c] = (float*)calloc(cap, sizeof(float));
   }
   ~FxFreezer() { free(buf[0]); free(buf[1]); }
+  void retrig() override { hit = true; }
+  double rec = 0;      // the loop this take holds, once it is complete (0 while it records)
+  int wrapAt = 0;      // the first sample past the loop's end while it plays round (0 before)
   float rd(int c, double pos) const {
-    if (len <= 1) return 0;
-    pos = fmod(pos, (double)len);
-    if (pos < 0) pos += len;
-    int i = (int)pos;
-    float f = (float)(pos - i);
-    return buf[c][i] + (buf[c][(i + 1) % len] - buf[c][i]) * f;
+    int i = (int)pos; float f = (float)(pos - i);
+    if (i < 0 || i + 1 >= cap) return 0;
+    const int j = wrapAt > 0 && i + 1 >= wrapAt ? 0 : i + 1;   // (at the seam the next sample is the loop's first)
+    return buf[c][i] + (buf[c][j] - buf[c][i]) * f;
+  }
+  // the read position of grain k at tau samples into it; false when that part is not recorded yet
+  static bool posOf(double k, double tau, double G, double L, double sp, double r, double m, double& pos) {
+    const double ar = fabs(r), W = L * ar, re = r - 0.00112;   // (re: the rate it reads at - 0.00112 low, measured)
+    if (W < 1) return false;
+    const double q = fmod(k * sp * G * ar, W);
+    pos = (r >= 0 ? q : L - q) + re * tau;   // (forwards from q into the loop; backwards from q before its end)
+    if (m >= L) { pos = fmod(pos, L); if (pos < 0) pos += L; }   // (the read itself wraps round the whole loop)
+    return pos >= 0 && pos <= m;
   }
   void process(float* L, float* R, int n, const float* p, double tempo) override {
-    bool g = p[0] > 0.5f;
-    if (g && !gate) {   // gated: start recording
-      double beats = kFreezeBeats[Clamp((int)lroundf(p[1]), 0, 15)];   // (9.76: the design's 1/64T .. 8 notes)
-      len = Clamp((int)(beats * 60.0 / Max(20.0, tempo) * sr), 64, cap);
-      wpos = 0; rec = true; filled = false;
-      gpos = ph = 0; gIdx = 0; xf = 0;
-    }
-    if (!g) rec = filled = false;
+    const bool g = p[0] > 0.5f;
+    if (g && !gate) { on = true; m = 0; rec = 0; }   // gated: record from here
+    if (g && hit) armed = true;              // a hit while gated: record from its first sound (the hit lands inside the block)
+    hit = false;
+    if (!g) on = armed = false;
     gate = g;
-    double G = Clamp(p[2] * 0.001 * sr, 32.0, (double)Max(32, len));
-    float speed = Clamp(p[3], 0.f, 1.f), smooth = Clamp(p[4], 0.f, 1.f), rate = Clamp(p[5], -1.f, 1.f);
-    int nG = Max(1, (int)(len / G));
-    xfLen = Max(1, (int)(smooth * G * 0.5));
+    if (!on && !armed) return;   // (the input passes)
+    const double spb = 60.0 / Max(20.0, tempo) * sr;
+    double Lr = Clamp(kFreezeBeats[Clamp((int)lroundf(p[1]), 0, 15)] * spb, 2.0, (double)(cap - 2));
+    if (rec > 0) Lr = Min(Lr, rec);   // (a take is complete: a longer Loop Length keeps it - nothing older plays)
+    const int gi = Clamp((int)lroundf(p[2]), 0, kFreezeGrains - 1);
+    const double G = Max(2.0, gi == kFreezeGrains - 1 ? 1e12 : ceil(kFreezeGrainBeats[gi] * spb - 0.01));   // (whole samples, rounded up; the last: one endless grain)
+    const double sp = Clamp(p[3], 0.f, 1.f), sm = Clamp(p[4], 0.f, 1.f), r = Clamp(p[5], -1.f, 1.f);
+    const double xf = Min(sm * 0.005 * sr, G * 0.5);   // (Smooth: up to a 5 ms fade at each grain's start - its exact action was not measurable)
+    const bool still = fabs(r) < 0.005;   // (no movement: silent, as designed)
     for (int i = 0; i < n; i++) {
-      if (rec) {   // pass the input through while the loop fills
-        buf[0][wpos] = L[i]; buf[1][wpos] = R[i];
-        if (++wpos >= len) { rec = false; filled = true; }
-        continue;
+      if (armed) {
+        if (fabsf(L[i]) + fabsf(R[i]) <= 1e-6f) { if (!on) continue; }   // (until the hit's sound: the old loop plays on, or the input passes)
+        else { armed = false; on = true; m = 0; rec = 0; }
       }
-      if (!filled) continue;
-      gpos += speed;   // Speed: how fast playback moves on through the grains
-      if (gpos >= len) gpos -= len;
-      ph += rate;      // Scratch: the playback rate within the grain (back, still, forward)
-      bool wrap = false;
-      if (ph >= G) { ph -= G; wrap = true; }
-      else if (ph < 0) { ph += G; wrap = true; }
-      if (wrap) {   // the next grain (crossfaded by Smoothing)
-        oIdx = gIdx; oph = ph + (rate >= 0 ? G : -G);
-        gIdx = Clamp((int)(gpos / G), 0, nG - 1);
-        xf = xfLen;
+      if (rec == 0) {
+        if (m < Lr) { buf[0][(int)m] = L[i]; buf[1][(int)m] = R[i]; }
+        else rec = Lr;   // (the take is complete)
       }
-      double base = gIdx * G;
-      float l = rd(0, base + ph), r = rd(1, base + ph);
-      if (xf > 0) {
-        float a = (float)xf / xfLen;
-        double ob = oIdx * G;
-        oph += rate;
-        l = l * (1 - a) + rd(0, ob + oph) * a;
-        r = r * (1 - a) + rd(1, ob + oph) * a;
-        xf--;
+      wrapAt = m >= Lr ? (int)ceil(Lr) : 0;
+      float l = 0, rr = 0;
+      if (!still) {
+        const double k = floor(m / G), tau = m - k * G;
+        double pos;
+        if (posOf(k, tau, G, Lr, sp, r, m, pos)) { l = rd(0, pos); rr = rd(1, pos); }
+        if (xf >= 1 && k >= 1 && tau < xf) {   // Smooth: the previous grain fades out under this one
+          const float a = (float)(tau / xf);
+          float pl = 0, pr = 0;
+          if (posOf(k - 1, tau + G, G, Lr, sp, r, m, pos)) { pl = rd(0, pos); pr = rd(1, pos); }
+          l = l * a + pl * (1 - a); rr = rr * a + pr * (1 - a);
+        }
       }
-      L[i] = l;
-      R[i] = r;
+      L[i] = l; R[i] = rr;
+      m += 1;
     }
   }
-  void reset() override { rec = filled = gate = false; }
+  void reset() override { on = gate = hit = armed = false; m = 0; rec = wrapAt = 0; }
 };
 
 // 11.0 (as designed, measured): Bloom. Each channel feeds its own line (no mono sum); the repeats go back in at

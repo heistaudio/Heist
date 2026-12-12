@@ -16355,7 +16355,7 @@ bool App::fxApplyPreset(FxSlot& sl, const FxPresetRef& r) {
   Str t;
   if (!ReadPresetText(r.path.c(), t)) return false;
   const char* line = strchr(t.c(), '\n');
-  if (!line || !FxApplyText(sl, line + 1, strncmp(t.c(), "HEIST FX 2", 10) ? 9975 : 9976)) return false;   // ("HEIST FX 1": before 9.76, the old units)
+  if (!line || !FxApplyText(sl, line + 1, FxFileVer(t.c(), "HEIST FX 2"))) return false;   // ("HEIST FX 1": before 9.76, the old units)
   snprintf(sl.pname, sizeof sl.pname, "%s", r.name.c());   // 9.75: the header shows it (the file's name, not what it was saved from)
   return true;
 }
@@ -16391,7 +16391,7 @@ void App::fxApplyChainPreset(FxChain& ch, const Strip& st, const FxPresetRef& r)
     Str t;
     if (!ReadPresetText(r.path.c(), t)) { p->setStatus("Could not read that chain preset"); return; }
     for (int k = 0; k < FxChain::kSlots; k++) FxSetType(ch.s[k], FX_NONE, sr, gy, ep);
-    bool old = strncmp(t.c(), "HEIST CHAIN 2", 13) != 0;   // (saved before 9.76: the knobs' old units)
+    const int fver = FxFileVer(t.c(), "HEIST CHAIN 2");   // (9975: saved before 9.76, the knobs' old units)
     for (const char* line = t.c(); line && *line;) {
       const char* eol = strchr(line, '\n');
       Str ln;
@@ -16399,7 +16399,7 @@ void App::fxApplyChainPreset(FxChain& ch, const Strip& st, const FxPresetRef& r)
       int pw = 1, k = -1, pos = 0;
       float mx = 1;
       if (sscanf(ln.c(), "chain %d %f", &pw, &mx) == 2) { ch.power = pw != 0; ch.mix = Clamp(mx, 0.f, 1.f); }
-      else if (sscanf(ln.c(), "fx %d %n", &k, &pos) >= 1 && k >= 0 && k < FxChain::kSlots) FxLoadSlot(ch.s[k], ln.c() + pos, sr, gy, ep, old ? 9975 : 9976);
+      else if (sscanf(ln.c(), "fx %d %n", &k, &pos) >= 1 && k >= 0 && k < FxChain::kSlots) FxLoadSlot(ch.s[k], ln.c() + pos, sr, gy, ep, fver);
       line = eol ? eol + 1 : nullptr;
     }
   }
@@ -16420,7 +16420,7 @@ void App::fxSaveNamed(int what, const char* name) {
   if (what == 3900 && fxPendSlot && fxPendSlot->type != FX_NONE) {
     Str dir = FxPresetFolder(fxPendSlot->type, true);
     if (dir.empty()) { p->setStatus("No Documents folder to save presets in"); return; }
-    Str t("HEIST FX 2\n");
+    Str t(Str::fmt("HEIST FX 2 %d\n", PLUG_VERSION).c());   // (11.4: the version follows - older builds read the tag alone)
     FxSaveSlot(*fxPendSlot, t);
     t += "\n";
     Str path = JoinPath(dir.c(), Str::fmt("%s.phfx", SafeFileName(name).c()).c());
@@ -16433,7 +16433,7 @@ void App::fxSaveNamed(int what, const char* name) {
   } else if (what == 3901 && fxPendChain) {
     Str dir = FxPresetFolder(0, true);
     if (dir.empty()) { p->setStatus("No Documents folder to save presets in"); return; }
-    Str t("HEIST CHAIN 2\n");
+    Str t(Str::fmt("HEIST CHAIN 2 %d\n", PLUG_VERSION).c());
     t += Str::fmt("chain %d %g\n", fxPendChain->power, fxPendChain->mix).c();
     for (int k = 0; k < FxChain::kSlots; k++) {
       if (fxPendChain->s[k].type == FX_NONE) continue;
@@ -16451,7 +16451,7 @@ void App::fxSaveNamed(int what, const char* name) {
 void App::fxSaveDefault(FxSlot& sl) {
   Str dir = FxPresetFolder(sl.type, true);
   if (dir.empty()) { p->setStatus("No Documents folder to save the default in"); return; }
-  Str t("HEIST FX 2\n");
+  Str t(Str::fmt("HEIST FX 2 %d\n", PLUG_VERSION).c());
   FxSaveSlot(sl, t);
   t += "\n";
   if (!WriteWholeFile(JoinPath(dir.c(), ".default.phfx").c(), t.c(), t.len)) { p->setStatus("Could not save the default"); return; }

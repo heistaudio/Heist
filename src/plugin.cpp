@@ -77,7 +77,7 @@ void LoadFxUserDefaults() {
     const char* line = strchr((const char*)b.d, '\n');   // after the "HEIST FX 2" line ("HEIST FX 1" before 9.76)
     FxSlot tmp;
     tmp.type = t;
-    if (!line || !FxApplyText(tmp, line + 1, strncmp((const char*)b.d, "HEIST FX 2", 10) ? 9975 : 9976)) continue;   // ("HEIST FX 1": old units)
+    if (!line || !FxApplyText(tmp, line + 1, FxFileVer((const char*)b.d, "HEIST FX 2"))) continue;   // ("HEIST FX 1": old units)
     FxUserDefault& u = gFxUserDef[t];
     u.trim = tmp.trim; u.mix = tmp.mix; u.level = tmp.level;
     memcpy(u.p, tmp.p, sizeof u.p);
@@ -354,7 +354,7 @@ static bool ParseSlotLine(const char* q, bool old, int* k, ModSlot& ms, bool rat
   return true;
 }
 Str Plugin::save() {
-  Str s("HEIST 2\n");
+  Str s(Str::fmt("HEIST 2 %d\n", PLUG_VERSION).c());   // (11.4: the version follows - older builds read "HEIST 2" alone)
   s += Str::fmt("master2 %.9g\n", params[PARAM_MASTER]).c();
   for (int m = 0; m < 4; m++) s += Str::fmt("macro %d %.6g %s\n", m, params[PARAM_MACRO1 + m], macroName[m]).c();
   for (int k = 0; k < 16; k++) if (slotName[k][0]) s += Str::fmt("slotname %d %s\n", k, slotName[k]).c();
@@ -638,11 +638,18 @@ static void ParsePadTokens(const char* t, PadParams& p) {
 
 // the first line of a saved project / engine: "HEIST <version>" (saves from the earliest builds used the plug-in's
 // first name); returns the version, 0 if it isn't ours
-// 10.8: a "HEIST 2" file holds the effects' knobs in today's units (9.76 on): it reads as the current version. (It read
+// 11.4: "HEIST 2 <version>" from 11.4 on; "HEIST 2" alone was saved by 9.76 - 11.3 and reads as 11.3 (the Audio Freezer's
+// knobs changed in 11.4). 10.8: a "HEIST 2" file holds the effects' knobs in 9.76's units. (It read
 // as version 2, older than 9.76, so every load converted the effect knobs again - a Delay's time, a drive ... moved a
 // little further each time a project was opened.) "HEIST 1" is still the 5.0 format; the first name's files are older.
 static int StateHeader(const char* t) {
-  if (!strncmp(t, "HEIST ", 6)) { int v = atoi(t + 6); return v == 1 ? 1 : PLUG_VERSION; }
+  if (!strncmp(t, "HEIST ", 6)) {
+    if (atoi(t + 6) == 1) return 1;
+    const char* q = t + 6;
+    while (*q >= '0' && *q <= '9') q++;
+    const int v = *q == ' ' ? atoi(q + 1) : 0;
+    return v >= 11400 ? v : 11300;
+  }
   if (!strncmp(t, "PHANTOM ", 8)) return atoi(t + 8) > 0 ? atoi(t + 8) : 2;
   return 0;
 }
@@ -1690,7 +1697,7 @@ static Str XrRepad(const char* c, int to) {
 Str Plugin::savePart(int kind, int e, int idx) {
   Str all = save();
   static const char* tags[8] = {"", "", "", "", "pad", "pattern", "patterns", "mappings"};
-  Str out(Str::fmt("HEIST 2\npart %s\n", tags[Clamp(kind, 0, 7)]).c());
+  Str out(Str::fmt("HEIST 2 %d\npart %s\n", PLUG_VERSION, tags[Clamp(kind, 0, 7)]).c());
   char mark[16];
   sprintf(mark, "engine %d", e);
   bool in = false;
@@ -2221,7 +2228,7 @@ bool Plugin::midiToPattern(int e, int pat, const u8* d, int n, int rowBase, int 
 // an engine as text (kitOnly: just the pads), for .phengine / .phkit files
 Str Plugin::saveEngineText(int e, bool kitOnly) {
   Str all = save();
-  Str out("HEIST 2\n");
+  Str out(Str::fmt("HEIST 2 %d\n", PLUG_VERSION).c());
   // copy the block of engine e from the full project text
   const char* t = all.c();
   char mark[16];

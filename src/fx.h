@@ -42,6 +42,8 @@ extern const char* const kFxNoteNames[kFxNotes];
 extern const double kFxNoteBeats[kFxNotes];
 extern const double kFxNoteBeatsOld[16];
 extern const double kFreezeBeats[16];   // 9.76: the Audio Freezer's Loop Length values, in beats
+constexpr int kFreezeGrains = 101;   // 11.4: the Audio Freezer's Grain Length steps (the knob in 0.01s; the last: the whole loop)
+extern const float kFreezeGrainBeats[kFreezeGrains];
 int FxNoteFromOld(float oldIdx);
 
 struct FxParamDef {
@@ -155,6 +157,8 @@ void FxSetType(FxSlot& s, int type, double sr, FxGraveyard& gy, int epoch);
 // text form for saving: "type active trim mix level p0 .. p11" (older projects have 8 values; the rest keep their defaults)
 void FxSaveSlot(const FxSlot& s, Str& out);
 bool FxLoadSlot(FxSlot& s, const char* text, double sr, FxGraveyard& gy, int epoch, int ver = 1 << 30);   // (ver: the saving version, for old units)
+void FxFreezerUpgrade(FxSlot& s, int ver);   // (11.4: the Audio Freezer's older units)
+int FxFileVer(const char* firstLine, const char* tag);   // ("HEIST FX 2" / "HEIST CHAIN 2" [version])
 
 // ---- 9.29: presets
 // Save as default: the user's defaults for a device (read at start from Documents/Heist/Effects/<device>/.default.phfx)

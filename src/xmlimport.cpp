@@ -1158,7 +1158,7 @@ bool ConvertForeignText(const char* xml, const char* path, int kind, Str* out, S
     c.stem = nm;
   }
   Out o;
-  o.put("HEIST 2\n");
+  o.put("HEIST 2 %d\n", PLUG_VERSION);
   if (kind == 3) {   // a kit: the pads at the top level
     Out g;
     ConvertEngine(*root, 0, true, o, g, c);

@@ -11,11 +11,14 @@ const double kFxNoteBeats[kFxNotes] = {1.0 / 16, 1.0 / 12, 3.0 / 32, 1.0 / 8, 1.
 const double kFxNoteBeatsOld[16] = {1.0 / 16, 1.0 / 12, 1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 3.0 / 8, 1.0 / 2,
                                     2.0 / 3, 3.0 / 4, 1, 4.0 / 3, 3.0 / 2, 2, 4, 8};
 // the Audio Freezer's Loop Length (9.76: the design's 16 note lengths, in beats)
-const double kFreezeBeats[16] = {1.0 / 24, 1.0 / 16, 1.0 / 12, 1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 2.0 / 3, 1, 2, 4, 8, 12, 16, 32};
-static float FreezeLenFromOld(float v) {   // (it was 1 - 16 beats: the nearest length now)
+const double kFreezeBeats[16] = {1.0 / 24, 1.0 / 16, 1.0 / 12, 1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 2.0 / 3, 1, 2, 3, 4, 8, 16, 32};   // (11.4: measured - the last five are 3/4, 1, 2, 4 and 8 bars)
+// 11.4: the Audio Freezer's Grain Length, measured: a note for each 0.01 of the knob (in beats; the last plays the whole loop)
+const float kFreezeGrainBeats[kFreezeGrains] = {0.005859375f, 0.015625f, 0.0208333333f, 0.0208333333f, 0.0208333333f, 0.0277777778f, 0.0234375f, 0.0234375f, 0.0234375f, 0.03125f, 0.03125f, 0.03125f, 0.0416666667f, 0.0416666667f, 0.0416666667f, 0.0555555556f, 0.046875f, 0.046875f, 0.046875f, 0.0625f, 0.0625f, 0.0625f, 0.0833333333f, 0.0833333333f, 0.0833333333f, 0.111111111f, 0.09375f, 0.09375f, 0.09375f, 0.125f, 0.125f, 0.125f, 0.166666667f, 0.166666667f, 0.166666667f, 0.166666667f, 0.1875f, 0.1875f, 0.1875f, 0.25f, 0.25f, 0.25f, 0.333333333f, 0.333333333f, 0.333333333f, 0.333333333f, 0.375f, 0.375f, 0.375f, 0.5f, 0.5f, 0.5f, 0.666666667f, 0.666666667f, 0.666666667f, 0.888888889f, 0.75f, 0.75f, 0.75f, 1.0f, 1.0f, 1.0f, 1.33333333f, 1.33333333f, 1.33333333f, 1.33333333f, 1.5f, 1.5f, 1.5f, 2.0f, 2.0f, 2.0f, 2.66666667f, 2.66666667f, 2.66666667f, 3.55555556f, 3.0f, 3.0f, 3.0f, 4.0f, 4.0f, 4.0f, 5.33333333f, 5.33333333f, 5.33333333f, 6.0f, 6.0f, 6.0f, 6.0f, 8.0f, 8.0f, 8.0f, 10.6666667f, 10.6666667f, 10.6666667f, 12.0f, 12.0f, 12.0f, 12.0f, 16.0f, 0.0f};
+static const double kFreezeBeatsOld[16] = {1.0 / 24, 1.0 / 16, 1.0 / 12, 1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 2.0 / 3, 1, 2, 4, 8, 12, 16, 32};   // (9.76 - 11.3)
+static float FreezeLenFromOld(float v) {   // (it was 1 - 16 beats: the nearest 9.76 length - 11.4 moves it on when it loads)
   double b = Clamp((int)lroundf(v), 0, 15) + 1;
   int best = 0;
-  for (int i = 1; i < 16; i++) if (fabs(log(kFreezeBeats[i] / b)) < fabs(log(kFreezeBeats[best] / b)) - 1e-9) best = i;
+  for (int i = 1; i < 16; i++) if (fabs(log(kFreezeBeatsOld[i] / b)) < fabs(log(kFreezeBeatsOld[best] / b)) - 1e-9) best = i;
   return (float)best;
 }
 int FxNoteFromOld(float oldIdx) {
@@ -445,8 +448,8 @@ static const FxDef kDefs[FX_TYPES] = {
      250, 0},
     {"Audio Freezer", 6,   // (9.75: Gate and Loop Length are stepped knobs, as designed)
      {{"Gate", "Gate", FK_STEP, 0, 1, 0, false, "off|on", 82, 50, 50},   // (9.76: as designed writes them)
-      {"Loop Length", "Loop Length", FK_STEP, 0, 15, 0, false, "1/64T|1/64|1/32T|1/32|1/16T|1/16|1/8T|1/8|1/4T|1/4|1/2|1|2|3|4|8", 207, 50, 50},
-      {"Grain Length", "Grain Length", FK_MS, 2, 2000, 36.39f, false, nullptr, 207, 117, 50},
+      {"Loop Length", "Loop Length", FK_STEP, 0, 15, 0, false, "1/64T|1/64|1/32T|1/32|1/16T|1/16|1/8T|1/8|1/4T|1/4|1/2|3/4|1 bar|2 bars|4 bars|8 bars", 207, 50, 50},
+      {"Grain Length", "Grain Length", FK_STEP, 0, 100, 42, false, "1/1024.|1/256|1/128T|1/128T|1/128T|1/144|1/256.|1/256.|1/256.|1/128|1/128|1/128|1/64T|1/64T|1/64T|1/72|1/128.|1/128.|1/128.|1/64|1/64|1/64|1/32T|1/32T|1/32T|1/36|1/64.|1/64.|1/64.|1/32|1/32|1/32|1/16T|1/16T|1/16T|1/16T|1/32.|1/32.|1/32.|1/16|1/16|1/16|1/8T|1/8T|1/8T|1/8T|1/16.|1/16.|1/16.|1/8|1/8|1/8|1/4T|1/4T|1/4T|2/9|1/8.|1/8.|1/8.|1/4|1/4|1/4|1/2T|1/2T|1/2T|1/2T|1/4.|1/4.|1/4.|1/2|1/2|1/2|1T|1T|1T|8/9|1/2.|1/2.|1/2.|1|1|1|2T|2T|2T|1.|1.|1.|1.|2|2|2|4T|4T|4T|2.|2.|2.|2.|4|loop", 207, 117, 50},   // (11.4: a note, as designed - measured)
       {"Speed", "Speed", FK_PCT, 0, 1, 1, false, nullptr, 82, 117, 50},
       {"Smoothing", "Smooth", FK_PCT, 0, 1, 0, false, nullptr, 145, 50, 50},
       {"Scratch", "Scratch", FK_NUM, -1, 1, 1, false, nullptr, 145, 117, 50}},
@@ -1339,6 +1342,24 @@ static void FxClampSlot(FxSlot& s) {
   const FxDef& d = FxInfo(s.type);
   for (int i = 0; i < d.nParams; i++) s.p[i] = FxClampParam(d.p[i], s.p[i]);
 }
+// 11.4: the Audio Freezer's Loop Length list changed (3 beats in, 12 out: the nearest new length) and Grain Length was
+// ms (2 - 2000 on a log knob; now the note the knob's position gives, as designed)
+void FxFreezerUpgrade(FxSlot& s, int ver) {
+  if (ver >= 11400 || s.type != FX_FREEZER) return;
+  const double lb = kFreezeBeatsOld[Clamp((int)lroundf(s.p[1]), 0, 15)];
+  int bi = 0;
+  for (int i = 1; i < 16; i++) if (fabs(log(kFreezeBeats[i] / lb)) < fabs(log(kFreezeBeats[bi] / lb)) - 1e-9) bi = i;
+  s.p[1] = (float)bi;
+  const double ms = Clamp((double)s.p[2], 2.0, 2000.0);
+  s.p[2] = (float)Clamp((int)lround(100.0 * log(ms / 2.0) / log(1000.0)), 0, kFreezeGrains - 2);   // (2 s stays a grain, not the endless one)
+}
+// the version a preset file's first line gives: "<tag>" alone is 9.76 - 11.3, "<tag> <version>" from 11.4, else older
+int FxFileVer(const char* t, const char* tag) {
+  const size_t n = strlen(tag);
+  if (strncmp(t, tag, n)) return 9975;
+  const int v = t[n] == ' ' ? atoi(t + n + 1) : 0;
+  return v >= 11400 ? v : 11300;
+}
 // (9.76: the values are read - and brought up from an older version's units - before the running device sees them)
 bool FxApplyText(FxSlot& s, const char* t, int ver) {
   int type = ParseSlotName(t);
@@ -1348,6 +1369,7 @@ bool FxApplyText(FxSlot& s, const char* t, int ver) {
   tmp.setDefaults();
   ParseSlotValues(tmp, t);
   if (ver < 9976) FxUpgradeModes(tmp, ver);
+  FxFreezerUpgrade(tmp, ver);
   FxClampSlot(tmp);
   memcpy(s.p, tmp.p, sizeof s.p);
   s.trim = tmp.trim; s.mix = tmp.mix; s.level = tmp.level; s.active = tmp.active;
@@ -1366,6 +1388,7 @@ bool FxLoadSlot(FxSlot& s, const char* t, double sr, FxGraveyard& gy, int epoch,
   s.preset = -1;
   ParseSlotValues(s, t);
   if (ver < 9976) FxUpgradeModes(s, ver);
+  FxFreezerUpgrade(s, ver);
   FxClampSlot(s);
   AtomicStore(&s.dsp, nd);
   AtomicAdd(&gFxGen, 1);
