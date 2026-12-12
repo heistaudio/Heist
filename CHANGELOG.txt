@@ -1,6 +1,11 @@
 Heist - changelog
 =================
 
+11.8  (12 December 2026)
+
+- VST3: the plug-in factory now also offers the newer factory interface (class info as Unicode text), as most VST3
+  plug-ins do. Some hosts (Cubase 16) skipped the plug-in without it: it scanned fine but never showed in the list.
+
 11.7  (12 December 2026)
 
 - Drum Dynamics Fast: rebuilt as designed from a wider measurement (decays of 30 ms to 1 s at -40 to 0 dBFS) - on long

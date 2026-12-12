@@ -38,6 +38,11 @@ static void V3Ascii(char* dst, int max, const Steinberg_char16* src) {
   for (; src && src[i] && i < max - 1; i++) dst[i] = src[i] < 128 ? (char)src[i] : '?';
   dst[i] = 0;
 }
+static void V3Wide(Steinberg_char16* dst, int max, const char* src) {   // ASCII text into a fixed 16-bit field (the factory's class info)
+  int i = 0;
+  for (; src && src[i] && i < max - 1; i++) dst[i] = (Steinberg_char16)(unsigned char)src[i];
+  dst[i] = 0;
+}
 
 struct V3Heist;
 struct V3View;
@@ -878,7 +883,7 @@ static Steinberg_IPlugView* V3CreateView(void* self, Steinberg_FIDString name) {
 
 // ---------------------------------------------------------------- the factory and the module's entry points
 static tresult V3CALL V3FQI(void* self, const Steinberg_TUID iid, void** obj) {
-  if (V3Same(iid, Steinberg_FUnknown_iid) || V3Same(iid, Steinberg_IPluginFactory_iid) || V3Same(iid, Steinberg_IPluginFactory2_iid)) { if (!obj) return Steinberg_kInvalidArgument; *obj = self; return Steinberg_kResultOk; }
+  if (V3Same(iid, Steinberg_FUnknown_iid) || V3Same(iid, Steinberg_IPluginFactory_iid) || V3Same(iid, Steinberg_IPluginFactory2_iid) || V3Same(iid, Steinberg_IPluginFactory3_iid)) { if (!obj) return Steinberg_kInvalidArgument; *obj = self; return Steinberg_kResultOk; }
   if (obj) *obj = nullptr;
   return Steinberg_kNoInterface;
 }
@@ -887,7 +892,7 @@ static tresult V3CALL V3FInfo(void*, Steinberg_PFactoryInfo* info) {
   if (!info) return Steinberg_kInvalidArgument;
   memset(info, 0, sizeof *info);
   snprintf(info->vendor, sizeof info->vendor, "%s", PLUG_VENDOR);
-  info->flags = Steinberg_PFactoryInfo_FactoryFlags_kNoFlags;
+  info->flags = Steinberg_PFactoryInfo_FactoryFlags_kUnicode;   // (the factory is IPluginFactory3: the class info is also given as 16-bit text)
   return Steinberg_kResultOk;
 }
 static Steinberg_int32 V3CALL V3FCount(void*) { return 1; }
@@ -923,8 +928,26 @@ static tresult V3CALL V3FCreate(void*, Steinberg_FIDString cid, Steinberg_FIDStr
   V3Release(&o->comp);   // (the host's reference, if it got one, keeps it)
   return r;
 }
-static const Steinberg_IPluginFactory2Vtbl kV3FactoryVtbl = {V3FQI, V3FRef, V3FRef, V3FInfo, V3FCount, V3FClassInfo, V3FCreate, V3FClassInfo2};
-static struct { const Steinberg_IPluginFactory2Vtbl* vtbl; } gV3Factory = {&kV3FactoryVtbl};
+static tresult V3CALL V3FClassInfoW(void* self, Steinberg_int32 i, Steinberg_PClassInfoW* info) {   // IPluginFactory3: the same class, 16-bit text
+  if (i != 0 || !info) return Steinberg_kInvalidArgument;
+  Steinberg_PClassInfo2 a;
+  tresult r = V3FClassInfo2(self, i, &a);
+  if (r != Steinberg_kResultOk) return r;
+  memset(info, 0, sizeof *info);
+  memcpy(info->cid, a.cid, 16);
+  info->cardinality = a.cardinality;
+  memcpy(info->category, a.category, sizeof info->category);
+  V3Wide(info->name, 64, a.name);
+  info->classFlags = a.classFlags;
+  memcpy(info->subCategories, a.subCategories, sizeof info->subCategories);
+  V3Wide(info->vendor, 64, a.vendor);
+  V3Wide(info->version, 64, a.version);
+  V3Wide(info->sdkVersion, 64, a.sdkVersion);
+  return Steinberg_kResultOk;
+}
+static tresult V3CALL V3FSetHostContext(void*, Steinberg_FUnknown*) { return Steinberg_kResultOk; }   // (the factory needs nothing from the host)
+static const Steinberg_IPluginFactory3Vtbl kV3FactoryVtbl = {V3FQI, V3FRef, V3FRef, V3FInfo, V3FCount, V3FClassInfo, V3FCreate, V3FClassInfo2, V3FClassInfoW, V3FSetHostContext};
+static struct { const Steinberg_IPluginFactory3Vtbl* vtbl; } gV3Factory = {&kV3FactoryVtbl};
 
 V3_EXPORT Steinberg_IPluginFactory* GetPluginFactory() { return (Steinberg_IPluginFactory*)&gV3Factory; }
 #ifdef _WIN32
