@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.7  (12 December 2026)
+
+- Drum Dynamics Fast: rebuilt as designed from a wider measurement (decays of 30 ms to 1 s at -40 to 0 dBFS) - on long
+  decays the sustain cut or boost now keeps growing as the sound dies away instead of stopping after a second, and a new
+  hit after a louder one starts over. Normal mode is unchanged.
+
 11.6  (12 December 2026)
 
 - Hall, Plate, Room and Reverb: more knob combinations measured as designed (Hall Size with Spread and finer Shape with

@@ -794,12 +794,14 @@ struct FxEnvShaper : FxDsp {
 //   the slower level aims 3 x (level + 3.5) dB above the peak, so loud hits end sooner (11.1).
 //  Sustain (50 % = none): a peak of |x| held 16 ms, followed down in dB (43 ms); a held level above it falls 21 dB/s
 //   plus 2.0 x the gap per second; gain = c(Sustain) x (gap - 0.67 dB), a boost bending over (knee 9.1 dB) (11.1: refitted
-//   with slow decays). Fast: the sustain stage holds 0.24 s / 0.43 s and follows far more slowly (attack unchanged).
+//   with slow decays). Fast (11.7, refitted on decays of 30 ms - 1 s at -40 .. 0 dBFS): the peak held 0.32 s, followed
+//   down slowly (0.74 s), the held level kept 5.7 s, then falling 7.3 dB/s, so the gain keeps growing on a long decay; a
+//   new hit 20 dB above the lowest level since the last peak starts over (attack unchanged).
 //  Each stage's boost stops at +18 dB (both together can go higher) (11.1).
 struct FxDrumDyn : FxDsp {
   struct Ch {
     double ef = 0, ls = -200;                       // attack: peak follower, slower level
-    double pk = 0, hc = 0, lf = -200, ps = -200, hp = 0, gs = 0;   // sustain: held peak, its dB follower, the held level
+    double pk = 0, hc = 0, lf = -200, ps = -200, hp = 0, gs = 0, lo = 200;   // sustain: held peak, its dB follower, the held level (lo: the lowest since)
   } ch[2];
   double kF = 0, kR = 0, kP = 0;
   FxDrumDyn(double s) { sr = s; kF = exp(-1.0 / (0.1314 * s)); kR = 1 - exp(-1.0 / (0.005 * s)); kP = exp(-1.0 / (0.002 * s)); }
@@ -809,7 +811,7 @@ struct FxDrumDyn : FxDsp {
     double f = Clamp((x - k[i]) / (k[i + 1] - k[i]), 0.f, 1.f);
     return logv ? v[i] * pow((double)v[i + 1] / v[i], f) : v[i] + (v[i + 1] - v[i]) * f;
   }
-  struct Sus { double hold, kf, dr, hpn, dc, cut2, c, kp, d0; };
+  struct Sus { double hold, kf, dr, hpn, dc, cut2, c, kp, d0, rearm; };
   Sus sus(bool fast, float s) const;
   double gain(Ch& q, float x, double ku, double ca, const Sus& u) {
     if (!(x <= 1e6f)) x = 0.f;   // (a stray inf / NaN must not stick)
@@ -829,7 +831,9 @@ struct FxDrumDyn : FxDsp {
     else if ((q.hc += 1) > u.hold) q.pk = q.pk * kP < 1e-15 ? 0.0 : q.pk * kP;
     const double lp = 8.685889638 * log(q.pk + 1e-9);
     q.lf = lp >= q.lf ? lp : q.lf + (lp - q.lf) * u.kf;
-    if (q.lf >= q.ps) { q.ps = q.lf; q.hp = 0; }
+    q.lo = Min(q.lo, q.lf);
+    if (u.rearm > 0 && q.lf - q.lo > u.rearm) { q.ps = q.lf; q.hp = 0; q.lo = q.lf; }   // (11.7, Fast: a new hit 20 dB above the level before it starts over)
+    if (q.lf >= q.ps) { q.ps = q.lf; q.hp = 0; q.lo = q.lf; }
     else {
       if ((q.hp += 1) > u.hpn) q.ps -= u.dr + u.kp * (q.ps - q.lf);
       if (q.ps < q.lf) q.ps = q.lf;
@@ -873,12 +877,13 @@ FxDrumDyn::Sus FxDrumDyn::sus(bool fast, float s) const {
   // extra fall per dB of gap (/s), dead zone (dB); c(Sustain) at 0 .. 1
   static const float sk[13] = {0, .1f, .2f, .25f, .3f, .4f, .5f, .6f, .7f, .75f, .8f, .9f, 1};
   static const float c0[13] = {-3.012f, -2.02f, -1.30f, -1.017f, -0.784f, -0.357f, 0, 0.653f, 1.24f, 1.558f, 1.774f, 2.27f, 2.81f},
-                     c1[13] = {-2.7331f, -2.118f, -1.503f, -1.1954f, -0.956f, -0.478f, 0, 0.630f, 1.261f, 1.5762f, 1.838f, 2.362f, 2.887f};
-  static const double P0[8] = {0.0162, 0.0431, 21.19, 0, 9.12, 0, 1.966, 0.67}, P1[8] = {0.242, 0.7925, 57.99, 0.4258, 7.99, 0, 0, 0};
+                     c1[13] = {-2.596f, -1.841f, -1.086f, -0.708f, -0.566f, -0.283f, 0, 0.661f, 1.322f, 1.652f, 1.924f, 2.468f, 3.012f};   // (11.7: Fast refitted on decays 30 ms - 1 s x -40 .. 0 dBFS)
+  static const double P0[8] = {0.0162, 0.0431, 21.19, 0, 9.12, 0, 1.966, 0.67}, P1[8] = {0.315, 0.7449, 7.304, 5.7306, 7.99, 0, 0, 0};
   const double* P = fast ? P1 : P0;
   Sus u;
   u.hold = P[0] * sr; u.kf = 1 - exp(-1.0 / (P[1] * sr)); u.dr = P[2] / sr; u.hpn = P[3] * sr; u.dc = P[4]; u.cut2 = P[5]; u.kp = P[6] / sr; u.d0 = P[7];
   u.c = Interp(sk, fast ? c1 : c0, 13, s, false);
+  u.rearm = fast ? 20.0 : 0.0;
   return u;
 }
 
