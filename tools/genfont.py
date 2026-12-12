@@ -14,10 +14,10 @@ FONTS = [  # name, file, px size (UI text sizes)
     ("TAB", W + "tahomabd.ttf", 10),      # page tabs
 ]
 CHARS = list(range(32, 127)) + list(range(160, 256))
-SCALES = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0]   # 9.27: Preferences > UI scaling 50 - 300 %
+SCALES = [1.0, 1.1, 1.2, 1.25, 1.35, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0]   # 11.10: Preferences > UI scaling, as designed (100 - 300 %)
 SS = 4          # supersampling
 GAMMA1 = 0.7   # 10.62: the 100 % faces' grey edges a touch heavier, like Windows' text contrast
-GAMMA = 0.8     # a touch heavier, like Windows' text contrast   # UI sizes 100 % .. 200 %: each face is rasterised at its own size for each
+GAMMA = 0.8     # a touch heavier, like Windows' text contrast   # each UI size: each face is rasterised at its own size for each
 AW = 1024
 x = y = rowh = 0
 img = Image.new("L", (AW, 8192), 0)

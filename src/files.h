@@ -54,7 +54,7 @@ struct Settings {
   int winW = 1400, winH = 851;   // 9.18: the window size (the grip at the bottom right)
   int treeW = 115;       // the browser's tree column (0 .. 172)
   int utilW = 300;       // 9.15: the browser column's width (0 = closed, else 250 .. 600)
-  int padSplit = 587;    // the browser / pad bank divider (134 .. 805)       // UI size: index into kUiScales (100 % .. 200 %)
+  int padSplit = 587;    // the browser / pad bank divider (134 .. 805)
   bool autoLoad = true;  // browser "A Load": clicking a sound loads it into the selected pad / layer; the slicer sends slices as you slice
   bool sliceMode = false; // browser "Slice": opening a file opens the slicer (always off when Heist starts)
   bool previewPad = false; // 10.71: with A Load, a file clicked is heard from the pad it lands on (its effects, tuning, envelope)
@@ -95,7 +95,7 @@ struct Settings {
   int modRemove = 0;               // removing a modulator: 0 ask, 1 always remove its depths, 2 never, 3 ALT decides
   Str docsPath;                    // "" = Documents/Heist
   bool saveSamples = false;        // Tools: Save samples with presets
-  int uiPct = 100;                 // UI scaling: 50, 75, 100 .. 300 %
+  int uiPct = 100;                 // UI scaling: 100, 110, 120, 125, 135, 150 .. 250, 300 % (11.10, as designed)
   // 9.28: the Browser - View options, columns, sorting; search options and recent / saved searches; shortlists;
   // favourite names and colour labels; folders whose files don't open in the slicer; the preview output; hidden dividers
   int viewMask = 0x3FF;            // the FK_* kinds shown (bit per kind; FK_FOLDER = folders)

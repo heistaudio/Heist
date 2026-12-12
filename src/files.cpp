@@ -614,7 +614,7 @@ void Settings::load() {
         else if (!strcmp(k, "sendnote")) sendNote = iv != 0;
         else if (!strcmp(k, "sendcc")) sendCC = iv != 0;
         else if (!strcmp(k, "lockmaps")) lockMaps = iv != 0;
-        else if (!strcmp(k, "uipct")) uiPct = iv == 50 || iv == 75 || (iv >= 100 && iv <= 300 && iv % 25 == 0) ? iv : 100;
+        else if (!strcmp(k, "uipct")) uiPct = iv == 110 || iv == 120 || iv == 135 || (iv >= 100 && iv <= 300 && iv % 25 == 0 && iv != 275) ? iv : 100;   // 11.10: the design's steps (older 50 / 75 / 275 %: 100 %)
         else if (!strcmp(k, "defpreset")) defaultPreset = v;
         else if (!strcmp(k, "viewmask")) viewMask = iv;
         else if (!strcmp(k, "cols")) { int a = 0, b = 0; sscanf(v, "%d %d", &a, &b); colType = a != 0; colSize = b != 0; }

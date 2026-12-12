@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+11.10  (12 December 2026)
+
+- Windows display scaling: Heist no longer follows it, as designed - the window opens at 1400 x 851 whatever the display
+  is set to (125 %, 150 % ...), and Tools > Preferences > UI scaling sets its size. Since 9.35 it had
+  followed the display's scaling, which could open the window bigger than the screen; 11.9's fitting is taken back
+  with it.
+- Preferences > UI scaling: the design's steps - 100, 110, 120, 125, 135, 150, 175, 200, 225, 250 and 300 % - each
+  drawn at its own size, text included, so every step is sharp (the in-between steps are new; 50, 75 and 275 % are
+  gone - a saved one opens at 100 %).
+
 11.9  (12 December 2026)
 
 - Windows display scaling: the window now opens inside the screen. At 150 % or 200 % on a 1920 x 1080 display it was

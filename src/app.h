@@ -92,14 +92,13 @@ struct App {
   static const int BW = 1400, BH = 851;   // 9.18: the layout as designed (the default size); bigger windows stretch it
   static const int MINW = 1160, MINH = 665;   // 10.41: the smallest window, as designed (measured): the grid and browser shorter, the right side cut off
   int W = BW, H = BH;                      // the window now (logical pixels)
-  int reqW = BW, reqH = BH;                // 11.9: the size asked for (W, H may be smaller to fit the screen)
   // the window's size in pixels (the saved logical size times the UI scaling)
   static void SavedSize(int* w, int* h) {
     Settings s;
     s.load();
-    float sc = s.uiPct / 100.f;
-    *w = (int)ceilf(Max((int)MINW, s.winW) * sc);
-    *h = (int)ceilf(Max((int)MINH, s.winH) * sc);
+    float sc = kUiScales[ScaleIndex(Clamp(s.uiPct, 100, 300))];   // (11.10: rounded as the canvas rounds - the host's frame fits it exactly)
+    *w = (int)floorf(Max((int)MINW, s.winW) * sc + 0.5f);
+    *h = (int)floorf(Max((int)MINH, s.winH) * sc + 0.5f);
   }
   static int ScaleIndex(int pct) { int si = 0; for (int i = 0; i < UI_SCALES; i++) if (kUiScales[i] * 100 <= pct + 0.5f) si = i; return si; }
   Plugin* p;
@@ -653,7 +652,6 @@ struct App {
   // 9.18 resizing: the grip at the bottom right asks for a size (the editor resizes its window and tells the host)
   int wantW = 0, wantH = 0;                   // 0 = no change asked
   int maxW = 4000, maxH = 3000;               // the screen (set by the editor)
-  int dpiPct = 100;                           // 9.35: the display's scaling (Windows: 125 % ...) - the UI is drawn that much bigger, sharp
   bool sizing = false;                        // the grip is being dragged
   void setSize(int w, int h);                 // the editor: the window is this size now
   void drawResizeGrip();

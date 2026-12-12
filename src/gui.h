@@ -95,7 +95,7 @@ struct Canvas {
   int w = 0, h = 0;    // physical size
   int lw = 0, lh = 0;  // logical size
   float sc = 1.f;      // physical pixels per logical pixel
-  int si = 2;          // which font set (kUiScales index; 2 = 100 %)
+  int si = 0;          // which font set (kUiScales index; 0 = 100 %)
   inline int P(float v) const { return (int)floorf(v * sc + 0.5f); }
   int tx = 0;          // 9.15: logical x translation (a panel drawn somewhere else: the main panel beside a narrower browser)
   int ty = 0;          // 9.18: logical y translation (the pad editor below a taller pattern area)
@@ -111,7 +111,7 @@ struct Canvas {
   ~Canvas() { free(px); free(prev); }
   Rect takeDirty();     // bounding box of pixels changed since the last call (empty if none)
   int takeDirtyBands(Rect* out, int max);   // changed areas as horizontal strips (blit only those)
-  void resize(int logicalW, int logicalH, int scaleIndex = 0, float exactScale = 0);   // exactScale > 0: any size (full screen), text from the nearest smaller font set
+  void resize(int logicalW, int logicalH, int scaleIndex = 0, float exactScale = 0);   // exactScale > 0: any size from 100 % (full screen), text from the nearest smaller font set
   void pushClip(Rect r);
   void popClip();
   inline void plot(int x, int y, u32 c, int cover) { plotRaw(x, y, StyleMap(c), cover); }   // cover 0..255 (times the colour's own alpha)

@@ -534,18 +534,22 @@ struct WinEditor : Editor {
       wc.lpszClassName = cls;
       RegisterClassW(&wc);
     }
-    // 9.35: a DPI-aware window (where the host allows it), drawn sharp at the display's scaling - not stretched (blurred)
-    // by Windows. In an unaware host the window simply stays unaware (96 dpi) and nothing changes
-    typedef HANDLE(WINAPI * SetCtxFn)(HANDLE);
-    SetCtxFn setCtx = (SetCtxFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
-    HANDLE oldCtx = setCtx ? setCtx((HANDLE)(INT_PTR)-4) : nullptr;   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+    // 11.10 (as designed): the window takes the host's DPI handling and the display's scaling is not followed - the
+    // size is Preferences > UI scaling alone (9.35 to 11.9 followed the display's scaling, which could open the window
+    // bigger than the screen)
     hwnd = CreateWindowExW(0, cls, L"Heist", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, w, h, (HWND)parent, nullptr, g_hinst, nullptr);
-    if (setCtx && oldCtx) setCtx(oldCtx);
     if (!hwnd) return false;
     xwW = w; xwH = h;   // 10.44: (the size it really has)
     homeParent = (HWND)parent;
-    readScreen();
-    if (followDpi() || w > app->maxW || h > app->maxH || app->W != app->reqW || app->H != app->reqH) { applySize(app->reqW, app->reqH); }   // (11.9: made to fit the screen - and the size asked for back on a bigger one)
+    {   // the grip can go up to the monitor's work area
+      MONITORINFO mi;
+      memset(&mi, 0, sizeof mi);
+      mi.cbSize = sizeof mi;
+      if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
+        app->maxW = (mi.rcWork.right - mi.rcWork.left) - 16;
+        app->maxH = (mi.rcWork.bottom - mi.rcWork.top) - 60;
+      }
+    }
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)this);
     DragAcceptFiles(hwnd, TRUE);
     // 10.37: the text box for typing (off the window's edge) and the hook for the keys Heist keeps
@@ -611,33 +615,6 @@ struct WinEditor : Editor {
   }
 
   // 9.18: a new window size (the grip): the canvas, this window, then the host's frame
-  // the monitor's work area: the grip can go up to it, and the window is kept inside it (11.9). In this window's own
-  // pixels (11.9): read in the window's DPI awareness, which can differ from the host thread's
-  void readScreen() {
-    typedef HANDLE(WINAPI * SetCtxFn)(HANDLE);
-    typedef HANDLE(WINAPI * WinCtxFn)(HWND);
-    static SetCtxFn setCtx = (SetCtxFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext");
-    static WinCtxFn winCtx = (WinCtxFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowDpiAwarenessContext");
-    HANDLE oldCtx = setCtx && winCtx && hwnd ? setCtx(winCtx(hwnd)) : nullptr;
-    MONITORINFO mi;
-    memset(&mi, 0, sizeof mi);
-    mi.cbSize = sizeof mi;
-    if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) {
-      app->maxW = (mi.rcWork.right - mi.rcWork.left) - 16;
-      app->maxH = (mi.rcWork.bottom - mi.rcWork.top) - 60;
-    }
-    if (oldCtx) setCtx(oldCtx);
-  }
-  // 9.35: the window's DPI -> the App's scaling; true if it changed
-  bool followDpi() {
-    typedef UINT(WINAPI * GetDpiFn)(HWND);
-    static GetDpiFn getDpi = (GetDpiFn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
-    UINT dpi = getDpi && hwnd ? getDpi(hwnd) : 96;
-    int pct = Clamp((int)lroundf(dpi * 100.f / 96.f), 100, 300);
-    if (pct == app->dpiPct) return false;
-    app->dpiPct = pct;
-    return true;
-  }
   // 10.44: the size this window really has. A new size takes effect once its picture is drawn (tick), the host's frame
   //   told after; made smaller, the window keeps the frame's size until the frame has followed, the part outside the
   //   picture painted plain - shrunk at once, the frame (still bigger) showed the old picture there: the macros and the
@@ -1011,10 +988,6 @@ struct WinEditor : Editor {
         pacer.ack();
         return 0;
       case WM_SIZE: break;
-      case 0x02E0: case 0x02E3:   // WM_DPICHANGED / WM_DPICHANGED_AFTERPARENT (9.35: moved to a display with other scaling)
-        readScreen();   // (11.9: the new display's work area)
-        if (followDpi()) { app->wantW = app->reqW; app->wantH = app->reqH; }
-        return 0;
       case WM_ERASEBKGND: return 1;
       case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) { applyCursor(); return TRUE; }

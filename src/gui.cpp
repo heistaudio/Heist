@@ -172,6 +172,7 @@ void Canvas::resize(int nlw, int nlh, int scaleIndex, float exactScale) {
   si = Clamp(scaleIndex, 0, UI_SCALES - 1);
   sc = kUiScales[si];
   if (exactScale > 0) {
+    exactScale = Max(1.f, exactScale);   // (11.10: the smallest font set is 100 %)
     si = 0;
     for (int i = 0; i < UI_SCALES; i++) if (kUiScales[i] <= exactScale + 1e-4f) si = i;
     sc = exactScale;
