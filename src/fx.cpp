@@ -956,86 +956,6 @@ struct FxPeq : FxDsp {
   void reset() override { lo.clear(); hi.clear(); os[0].clear(); os[1].clear(); dry.clear(); }
 };
 
-// 8-line feedback delay network with input diffusion
-struct FxReverbDsp : FxDsp {
-  static const int N = 8;
-  DelayLine line[N], pre[2], ap[4];
-  float lp[N] = {};
-  float apg = 0.6f;
-  float dC[N] = {-1, -1, -1, -1, -1, -1, -1, -1};   // 10.72: Room Size / Pre Delay glide (see GlideK)
-  double erC[8] = {-1, -1, -1, -1, -1, -1, -1, -1}, preC = -1;
-  FxReverbDsp(double s) {
-    sr = s;
-    for (int i = 0; i < N; i++) line[i].init((int)(s * 0.25));
-    pre[0].init((int)(s * 0.36)); pre[1].init((int)(s * 0.36));
-    for (int i = 0; i < 4; i++) ap[i].init((int)(s * 0.03));
-  }
-  void process(float* L, float* R, int n, const float* p, double) override {
-    static const float base[N] = {0.0297f, 0.0371f, 0.0411f, 0.0437f, 0.0503f, 0.0571f, 0.0617f, 0.0683f};
-    // 9.29: Early = the early reflections (taps after the predelay), Late = the tail
-    static const float erT[8] = {0.0043f, 0.0087f, 0.0131f, 0.0179f, 0.0223f, 0.0271f, 0.0337f, 0.0419f};
-    static const float erG[8] = {0.85f, -0.72f, 0.64f, 0.55f, -0.47f, 0.40f, 0.33f, -0.27f};
-    float early = Clamp(p[6], 0.f, 1.f), late = Clamp(p[7], 0.f, 1.f);
-    static const float apl[4] = {0.0047f, 0.0036f, 0.0127f, 0.0093f};
-    float size = 0.35f + 1.9f * p[0];
-    float rt60 = 0.25f * powf(48.f, p[2]);   // 0.25 .. 12 s
-    float dampHz = 20000.f * powf(0.05f, p[4]);
-    float dampAmt = p[3];
-    float lc = OnePoleCoef(sr, dampHz);
-    float diff = 0.25f + 0.5f * p[1];
-    double preS = Max(1.0, (double)p[5] * 0.25 * sr);
-    float d[N], g[N];
-    for (int i = 0; i < N; i++) {
-      d[i] = Min((float)(line[i].mask - 4), (float)(base[i] * size * sr));
-      g[i] = powf(10.f, -3.f * d[i] / (float)sr / rt60);
-    }
-    double erS[8];
-    for (int k = 0; k < 8; k++) erS[k] = Min((double)(pre[0].mask - 4), preS + erT[k] * size * sr);
-    const double gk = GlideK(sr);
-    const float gkf = (float)gk;
-    for (int i = 0; i < n; i++) {
-      for (int k = 0; k < 8; k++) GlideTo(erC[k], erS[k], gk);
-      for (int k = 0; k < N; k++) GlideTo(dC[k], d[k], gkf);
-      GlideTo(preC, preS, gk);
-      pre[0].push(L[i]); pre[1].push(R[i]);
-      float eL = 0, eR = 0;
-      if (early > 0)
-        for (int k = 0; k < 8; k++) {
-          float a = pre[0].at(erC[k]), b = pre[1].at(erC[k]);
-          if (k & 1) { eL += erG[k] * b; eR += erG[k] * a; } else { eL += erG[k] * a; eR += erG[k] * b; }
-        }
-      float x = (pre[0].at(preC) + pre[1].at(preC)) * 0.5f;
-      for (int a = 0; a < 4; a++) {   // diffusion
-        float dd = ap[a].at(apl[a] * sr);
-        float v = x + diff * dd;
-        ap[a].push(Flush(v));
-        x = dd - diff * v;
-      }
-      float o[N], s = 0;
-      for (int k = 0; k < N; k++) { o[k] = line[k].at(dC[k]); s += o[k]; }
-      s *= 2.f / N;   // Householder feedback
-      float outL = 0, outR = 0;
-      for (int k = 0; k < N; k++) {
-        float v = (o[k] - s) * g[k];
-        lp[k] += lc * (v - lp[k]);
-        v = v + dampAmt * (lp[k] - v);
-        line[k].push(Flush(v + (k & 1 ? x : -x) * 0.35f));
-        if (k & 1) outR += o[k]; else outL += o[k];
-      }
-      L[i] = outL * 0.35f * late + eL * 0.3f * early;
-      R[i] = outR * 0.35f * late + eR * 0.3f * early;
-    }
-  }
-  void reset() override {
-    for (int i = 0; i < N; i++) { line[i].clear(); lp[i] = 0; }
-    pre[0].clear(); pre[1].clear();
-    for (int i = 0; i < 4; i++) ap[i].clear();
-    for (int i = 0; i < N; i++) dC[i] = -1;
-    for (int i = 0; i < 8; i++) erC[i] = -1;
-    preC = -1;
-  }
-};
-
 FxDsp* FxCreate(int type, double sr) {
   FxDsp* d = nullptr;
   switch (type) {
@@ -1048,7 +968,6 @@ FxDsp* FxCreate(int type, double sr) {
     case FX_GATE: d = new FxGateDsp(sr); break;
     case FX_LIMITER: d = new FxLimiterDsp(sr); break;
     case FX_PEQ: d = new FxPeq(sr); break;
-    case FX_REVERB: d = new FxReverbDsp(sr); break;
     default: d = FxCreateDev(type, sr); break;   // 9.29: the rest (fxdev.cpp)
   }
   if (!d) return nullptr;

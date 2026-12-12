@@ -1,6 +1,18 @@
 Heist - changelog
 =================
 
+11.2  (12 December 2026)
+
+- Hall, Plate and Room Reverb rebuilt as designed: Time, Size, Diffusion, Shape (Hall) and Spread now shape the early
+  reflections, the decay time per frequency range, the level and the stereo width as measured at every knob step;
+  Pre Delay up to 500 ms.
+- Reverb rebuilt as designed: Room Size, Density, Decay and both Damping knobs as measured, with the direct click of
+  the design; Early and Late still set each part's level.
+- Inverse Reverb rebuilt as designed: the rising build-up, its start and end following Time and Diffusion, and the
+  stereo spread.
+- Tin Can Verb rebuilt as designed: the short metallic ring, its decay per frequency range following Size, Decay,
+  Damping, Pinch and Squeeze; Decay at 0 leaves the hit almost dry.
+
 11.1  (11 December 2026)
 
 - Drum Dynamics: loud hits (above about -3.5 dBFS) end their attack sooner, as designed; each stage's boost stops at
