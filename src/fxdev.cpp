@@ -787,7 +787,7 @@ struct FxEnvShaper : FxDsp {
   void reset() override { d[0] = Det(); d[1] = Det(); }
 };
 
-// 10.100 (as designed, measured on bursts, steps, decays and re-hits, -40 .. 0 dBFS): two shapers in dB, adding.
+// 11.0 (as designed, measured on bursts, steps, decays and re-hits, -40 .. 0 dBFS): two shapers in dB, adding.
 //  Attack (50 % = none): a peak follower of |x| (instant rise, 131 ms fall); a slower level rises toward it (its time
 //   set by Attack: 4 ms at 0 to 20 ms at 100 %), never more than 20.6 dB below it, and drops with it (5 ms). The gain is
 //   c(Attack) x the gap (cuts grow a little faster than the gap). The same for every level.
@@ -1861,7 +1861,7 @@ struct FxFreezer : FxDsp {   // Gate on: record Loop Length beats, then loop its
   void reset() override { rec = filled = gate = false; }
 };
 
-// 10.100 (as designed, measured): Bloom. Each channel feeds its own line (no mono sum); the repeats go back in at
+// 11.0 (as designed, measured): Bloom. Each channel feeds its own line (no mono sum); the repeats go back in at
 // 1.54 x Feedback^2 on Digital, 1.45 x on the others (unity near 0.81; above that they grow until the model's saturation holds them). Time: 31.25 ms x 2^(7 x
 // the knob) up to 4 s, or a note. Digital: the line's output is held for 4 / 3 / 2 / 1 samples by Tone (no anti-alias
 // filter, as designed), a gentle top-end loss, a soft tanh. B.B.D. and Tape: a low pass whose corner follows Tone (5.0 kHz

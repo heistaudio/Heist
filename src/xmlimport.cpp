@@ -554,10 +554,10 @@ void ConvertChain(const XN* ch, const char* scope, int a, int b, Out& o, Vec<XRo
       else if (d.p[pi].kind == FK_MENU) s.p[pi] = Clamp(d.p[pi].mn + floorf(n * (d.p[pi].mx - d.p[pi].mn) + 1e-4f), Min(d.p[pi].mn, d.p[pi].mx), Max(d.p[pi].mn, d.p[pi].mx));   // (a menu: the item the travel reaches - 0.99999 x 32 is item 31, as designed; 10.94: + 1e-4 so a
       // value saved as a float just under k / (N - 1), e.g. 5/6 = 0.83333331, is still item k)
       else if (d.p[pi].kind == FK_BOOL) s.p[pi] = n >= 0.5f ? 1.f : 0.f;
-      else if (d.p[pi].kind == FK_NOTE && type == FX_BLOOM) s.p[pi] = Clamp(floorf(n * (d.p[pi].mx - d.p[pi].mn) + 1e-4f) + d.p[pi].mn, d.p[pi].mn, d.p[pi].mx);   // 10.100: Bloom's note is the entry the travel reaches (measured), as a menu
+      else if (d.p[pi].kind == FK_NOTE && type == FX_BLOOM) s.p[pi] = Clamp(floorf(n * (d.p[pi].mx - d.p[pi].mn) + 1e-4f) + d.p[pi].mn, d.p[pi].mn, d.p[pi].mx);   // 11.0: Bloom's note is the entry the travel reaches (measured), as a menu
       else s.p[pi] = FxFromNorm(d.p[pi], n);
     }
-    // 10.100: Drum Dynamics saved with Attack, Sustain and Fast all 0 loads as its defaults in the design (measured)
+    // 11.0: Drum Dynamics saved with Attack, Sustain and Fast all 0 loads as its defaults in the design (measured)
     if (type == FX_DRUMDYN && s.p[0] == 0 && s.p[1] == 0 && s.p[2] == 0) { s.p[0] = d.p[0].def; s.p[1] = d.p[1].def; }
     Str t;
     FxSaveSlot(s, t);

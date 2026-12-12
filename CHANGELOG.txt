@@ -1,7 +1,7 @@
 Heist - changelog
 =================
 
-10.100  (11 December 2026)
+11.0  (11 December 2026)
 
 - Drum Dynamics rebuilt as designed: Attack shapes the start of each hit (boost or cut, longer as it goes up), Sustain
   shapes the tail, Fast slows the sustain stage down; both knobs do nothing at 50 %. Defaults now 50 % / 75 %. Presets
