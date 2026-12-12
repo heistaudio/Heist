@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.3  (12 December 2026)
+
+- Hall, Plate and Room Reverb: the longest Time settings decay as designed (Hall at full Time rings for about 45 s,
+  Plate about 16 s, Room about 6 s); Room's Spread now sets only the level of the reverb tail, as designed.
+- Reverb: Decay at full is close to endless, as designed.
+
 11.2  (12 December 2026)
 
 - Hall, Plate and Room Reverb rebuilt as designed: Time, Size, Diffusion, Shape (Hall) and Spread now shape the early
