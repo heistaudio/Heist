@@ -845,10 +845,44 @@ static void GBox(Canvas& cv, Rect r, u32 c, u32 bg) {
   if (Col.decor == DECOR_BRICKS) { BricksTile(cv, r, c); return; }
   if (Col.decor == DECOR_HEAT) { HeatTile(cv, r, c); return; }
   if (r.w < 3 || r.h < 3) { cv.fill(r, c); return; }
+  if (cv.between()) { cv.rrect(r, 1.75f, c); (void)bg; return; }   // (11.22: between sizes its corners round and smooth - a cut pixel came out 1 or 2 px)
   cv.fill(Rect(r.x + 1, r.y, r.w - 2, 1), c);
   cv.fill(Rect(r.x, r.y + 1, r.w, r.h - 2), c);
   cv.fill(Rect(r.x + 1, r.b() - 1, r.w - 2, 1), c);
   (void)bg;
+}
+// 11.22: the waveform strip's A / F, auto zoom and zoom - + pictures at other sizes: the same shapes as the 100 % pixels,
+//   bars on whole device pixels, slants smooth
+static void WaveStripIcon(Canvas& cv, int k, float x, float y, u32 c) {
+  auto bar = [&](float bx, float by, float bw, float bh) { cv.pbar(x + bx, y + by, bw, bh, c); };
+  switch (k) {
+    case 0:   // A
+      { const float yt = roundf((y + cv.ty) * cv.sc) / cv.sc - cv.ty, yb = roundf((y + 9.f + cv.ty) * cv.sc) / cv.sc - cv.ty;   // (flat top and foot on whole pixels)
+        const float a[] = {x, yb, x + 3.f, yt, x + 5.f, yt, x + 8.f, yb, x + 6.f, yb, x + 4.f, yt + 3.f, x + 2.f, yb};
+        cv.poly(a, 7, c); }
+      bar(2.f, 6.f, 4.f, 1.f);
+      break;
+    case 1: bar(0.f, 0.f, 2.f, 9.f); bar(0.f, 0.f, 6.f, 1.f); bar(0.f, 4.f, 6.f, 1.f); break;   // F
+    case 2: bar(0.f, 2.5f, 13.f, 1.f); bar(3.8f, 0.f, 1.f, 6.f); bar(8.2f, 0.f, 1.f, 6.f); break;   // no auto zoom
+    case 3:   // start and end
+      bar(0.f, 0.f, 1.f, 6.f); bar(11.f, 0.f, 1.f, 6.f);
+      cv.tri(x + 1.3f, y + 3.f, x + 5.f, y + 0.3f, x + 5.f, y + 5.7f, c);
+      cv.tri(x + 10.7f, y + 3.f, x + 7.f, y + 0.3f, x + 7.f, y + 5.7f, c);
+      bar(5.f, 2.5f, 2.f, 1.f);
+      break;
+    case 4:   // start
+      bar(0.f, 0.f, 1.f, 6.f);
+      cv.tri(x + 1.3f, y + 3.f, x + 5.f, y + 0.3f, x + 5.f, y + 5.7f, c);
+      bar(5.f, 2.5f, 7.f, 1.f);
+      break;
+    case 5:   // end
+      bar(11.f, 0.f, 1.f, 6.f);
+      cv.tri(x + 10.7f, y + 3.f, x + 7.f, y + 0.3f, x + 7.f, y + 5.7f, c);
+      bar(0.f, 2.5f, 7.f, 1.f);
+      break;
+    case 6: bar(0.f, 0.f, 7.5f, 2.f); break;   // zoom out (-)
+    case 7: bar(2.75f, 0.f, 2.f, 9.f); bar(0.f, 3.5f, 7.5f, 2.f); break;   // zoom in (+)
+  }
 }
 // the panel colour under a point (for GBox corners)
 static u32 PanelAt(Canvas& cv, int x, int y) {
@@ -3197,6 +3231,7 @@ static void TrIcon(Canvas& cv, int kind, Rect r, u32 c, u32 bg) {
     }
     case 6: {   // gear with a small menu triangle
       float gx = 11.f, gy = 12.5f;
+      if (cv.sc != 1.f) { cv.gear(r.x + gx - 0.5f, r.y + gy - 0.5f, 2.3f, 4.3f, 6.1f, 1.2f, 8, c); e.tri(16.5f, 15.5f, 20.5f, 15.5f, 18.5f, 19.f, c); break; }   // (11.22)
       for (int k = 0; k < 8; k++) {
         float an = k * kPi * 0.25f;
         e.line(gx + sinf(an) * 3.f, gy - cosf(an) * 3.f, gx + sinf(an) * 4.9f, gy - cosf(an) * 4.9f, 2.3f, c);
@@ -5445,6 +5480,11 @@ static void StarMark(Canvas& cv, float cx, float cy, float r, u32 c) {
 static void GearBox(Canvas& cv, Rect gear, bool hot, u32 mid, u32 bg) {
   GBox(cv, gear, hot ? MixColor(mid, 0xFFFFFFFF, 0.08f) : mid, bg);
   EdgePen e{cv, (float)gear.x, (float)gear.y + 1};
+  if (cv.sc != 1.f) {   // (11.22: other sizes - one smooth gear)
+    cv.gear(gear.x + 8.5f, gear.y + 10.5f, 1.7f, 3.5f, 5.5f, 1.15f, 8, Col.btnInk);
+    e.tri(14.f, 14.5f, 18.f, 14.5f, 16.f, 17.f, Col.btnInk);
+    return;
+  }
   for (int k = 0; k < 8; k++) {
     float an = k * kPi * 0.25f;
     e.line(9.f + sinf(an) * 2.6f, 10.f - cosf(an) * 2.6f, 9.f + sinf(an) * 4.4f, 10.f - cosf(an) * 4.4f, 2.f, Col.btnInk);
@@ -7656,11 +7696,14 @@ void App::drawPadBankIn() {
       if (ui.mouseIn(gr) && in.pressed[0]) padGearMenu(gr.x, gr.b() + 2);
       {
         EdgePen ep{cv, (float)gr.x, (float)gr.y + 1};
+        if (cv.sc != 1.f) cv.gear(gr.x + 8.5f, gr.y + 10.5f, 1.7f, 3.5f, 5.5f, 1.15f, 8, Col.icon);   // (11.22: other sizes - one smooth gear)
+        else {
         for (int k = 0; k < 8; k++) {
           float an = k * kPi * 0.25f;
           ep.line(9.f + sinf(an) * 2.6f, 10.f - cosf(an) * 2.6f, 9.f + sinf(an) * 4.4f, 10.f - cosf(an) * 4.4f, 2.f, Col.icon);
         }
         ep.ring(9.f, 10.f, 2.9f, 1.8f, Col.icon);
+        }
         ep.tri(14.f, 14.5f, 18.f, 14.5f, 16.f, 17.f, Col.icon);
       }
       if (ui.mouseIn(gr)) hint = "Pad bank options";
@@ -8085,9 +8128,15 @@ void App::drawPatternToolbar() {
   bool uh = ui.mouseIn(up), dh = ui.mouseIn(dn);
   if (Col.hstyle) {   // one box: the number on a lighter part, + and - stacked at the right
     GBox(cv, Rect(370, y, 53, h), Col.raised, Col.toolbarBg);
+    if (cv.between()) {   // (11.22: between sizes its left corners round, as the box's)
+      const u32 fc = sh || ui.active == idSteps ? MixColor(Col.raised, 0xFFFFFFFF, 0.14f) : FieldBg();
+      cv.rrect(sb, 1.75f, fc);
+      cv.fill(Rect(sb.x + sb.w / 2, y, sb.w - sb.w / 2, h), fc);
+    } else {
     cv.fill(Rect(sb.x + 1, y, sb.w - 1, 1), FieldBg());
     cv.fill(Rect(sb.x, y + 1, sb.w, h - 2), sh || ui.active == idSteps ? MixColor(Col.raised, 0xFFFFFFFF, 0.14f) : FieldBg());
     cv.fill(Rect(sb.x + 1, y + h - 1, sb.w - 1, 1), FieldBg());
+    }
     if (typing) cv.fill(Rect(sb.x, y, sb.w, h), 0xFFFFFFFF);
     else cv.textBox(FONT_NORMAL, Rect(sb.x + 1, y, sb.w, h), Str::fmt("%d", len).c(), Col.text, ALIGN_CENTER);
     u32 pc = uh ? Col.accent : Col.text, mc = dh ? Col.accent : Col.text;
@@ -8661,8 +8710,9 @@ void App::drawPatKeys(int x0, int y0) {
             u32 dc = isCur ? StyleFixed(0xFFFFFFFF, 0xFFFFFFFF) : filled ? StyleFixed(0xFF2A2A2A, 0xFF2A2A2A) : StyleFixed(0xFFC0C0C0, 0xFFC0C0C0);
             if (Col.decor == DECOR_ARCADE && !isCur) dc = filled ? 0xFFFFC400 : 0xFFA9ADB8;   // (Arcade: a pattern with events - a yellow dot)
             if (!isCur && cv1 > 0.f) dc = MixColor(dc, StyleFixed(0xFFFFFFFF, 0xFFFFFFFF), cv1);   // (the key going out: its dot too)
-            cv.fill(Rect(r.x + 5, r.y + 7, 4, 6), dc);
-            cv.fill(Rect(r.x + 4, r.y + 8, 6, 4), dc);
+            if (cv.sc != 1.f) cv.circle(r.x + 7.f, r.y + 10.f, 3.f, dc);   // (11.22: other sizes a round dot)
+            else { cv.fill(Rect(r.x + 5, r.y + 7, 4, 6), dc);
+            cv.fill(Rect(r.x + 4, r.y + 8, 6, 4), dc); }
           }
           }
         } else {
@@ -10848,9 +10898,12 @@ static void NoteBar(Canvas& cv, Rect r, int vel, int shift, int alpha = 255) {
   if (alpha < 255) c = WithA(c, alpha);
   if (r.w < 3) { cv.fill(r, c); return; }   // 10.15 (as designed): a narrow step's event is a plain tick (128 steps: 2 px)
   if (Col.decor == DECOR_BRICKS && alpha >= 255) { BricksNote(cv, r, c); return; }
+  if (cv.between()) cv.rrect(r, 1.75f, c);   // (11.22: between sizes smooth round corners)
+  else {
   cv.fill(Rect(r.x + 1, r.y, r.w - 2, 1), c);
   cv.fill(Rect(r.x, r.y + 1, r.w, r.h - 2), c);
   cv.fill(Rect(r.x + 1, r.b() - 1, r.w - 2, 1), c);
+  }
   if (shift != 0 && r.w >= 9 && r.h >= 5 && !Col.hstyle) {   // a red line marks a hit moved off the grid (Shift; 9.53: not in the
                                                              // classic look - the design shows plain notes)
     int tx = r.x + r.w / 2 + (int)lroundf(shift / 100.f * (r.w / 2 - 2));
@@ -13776,7 +13829,8 @@ void App::drawWaveMain() {
       if (on) c = ShownContrast(StyleMap(Col.accent), sb) < 3.f ? MixColor(Col.accent, ink, 0.45f) : Col.accent;
       else c = h ? ink : MixColor(ink, Col.rulerBg, 0.3f);
     }
-    cv.pixmap(ic.x, ic.y, ic.w, ic.h, ic.px, c);   // (11.21: resampled between sizes)
+    if (cv.sc == 1.f) cv.pixmap(ic.x, ic.y, ic.w, ic.h, ic.px, c);
+    else WaveStripIcon(cv, k, (float)ic.x, (float)ic.y, c);   // (11.22: other sizes - drawn as shapes, bars on whole pixels)
     if (h && tips[k]) {
       hint = k < 2 ? Str::fmt("%s: %s", tips[k], on ? "On" : "Off") : Str(tips[k]);
       hint.whole = true;   // 10.1 (as designed): "... - Snap To Start And End Markers" whole
@@ -18941,8 +18995,9 @@ void App::drawSong() {
       if (Col.decor == DECOR_BRICKS) BricksKey(cv, kr, k == cur ? Col.accent : k == hk ? MixColor(Col.raised, 0xFFD6D6D6, 0.3f) : Col.raised, k == cur ? 2 : filled ? 1 : 0); else {
       GBox(cv, kr, k == hk ? MixColor(Col.raised, 0xFFFFFFFF, 0.1f) : Col.raised, PanelAt(cv, kr.x, kr.y));
       u32 dc = k == cur ? 0xFF5F8EB6 : (filled ? Col.topBg : 0xFFC0C0C0);
-      cv.fill(Rect(kr.x + 5, kr.y + 7, 4, 6), dc);
-      cv.fill(Rect(kr.x + 4, kr.y + 8, 6, 4), dc);
+      if (cv.sc != 1.f) cv.circle(kr.x + 7.f, kr.y + 10.f, 3.f, dc);   // (11.22: other sizes a round dot, as the pattern keys)
+      else { cv.fill(Rect(kr.x + 5, kr.y + 7, 4, 6), dc);
+      cv.fill(Rect(kr.x + 4, kr.y + 8, 6, 4), dc); }
       }
       if (k == hk) {
         char t[40];

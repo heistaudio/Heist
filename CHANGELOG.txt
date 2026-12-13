@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+11.22  (13 December 2026)
+
+- UI scaling between whole sizes, the rest of the rough spots:
+  - Buttons and boxes have smooth round corners (the cut corner came out 1 or 2 px).
+  - Pattern events have smooth round ends.
+  - The pattern keys (top right) have round dots.
+  - The gears (browser, pad toolbar, transport, graph lanes) are one smooth shape.
+  - The waveform strip's A / F, auto zoom and zoom - + pictures are drawn as clean shapes instead of scaled pixels.
+  - 100 % looks exactly as before.
+
 11.21  (13 December 2026)
 
 - UI scaling between whole sizes (110 / 120 / 125 / 135 / 150 %...) is sharper and even:

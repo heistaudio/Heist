@@ -133,6 +133,10 @@ struct Canvas {
   void frame(Rect r, u32 c);   // 1 px outline
   void hair(Rect r, u32 c, bool atStart = false);    // 11.21: a 1 px line (r.w or r.h 1): between sizes always whole device pixels thick, at its end
   void fillPhys(Rect r, u32 c);   // device pixels
+  void gear(float cx, float cy, float rHole, float rBody, float rOut, float halfW, int teeth, u32 c);   // 11.22: a smooth gear (its hole left)
+  void pbar(float x, float y, float w, float h, u32 c);   // 11.22: a bar on whole device pixels, its size the same wherever it sits (placed by its centre)
+  void poly(const float* xy, int n, u32 c);   // 11.22: a filled polygon (logical points x, y ...), 16 samples a pixel - no seams
+  bool between() const { return fabsf(sc - roundf(sc)) > 1e-3f; }   // 11.22: a size between whole multiples
   void pixmap(int lx, int ly, int pw, int ph, const char* px, u32 c);   // 11.21: a little picture of alphas '0'-'9', resampled by area between sizes
   void rrect(float x, float y, float w, float h, float rad, u32 c);
   void rrect(Rect r, float rad, u32 c) { rrect((float)r.x, (float)r.y, (float)r.w, (float)r.h, rad, c); }

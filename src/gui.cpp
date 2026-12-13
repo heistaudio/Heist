@@ -303,6 +303,61 @@ void Canvas::pixmap(int lx, int ly, int pw, int ph, const char* px, u32 c) {
     }
   }
 }
+void Canvas::pbar(float x, float y, float w, float h, u32 c) {
+  const int W = Max(1, (int)lroundf(w * sc)), H = Max(1, (int)lroundf(h * sc));
+  const int X = (int)lroundf((x + w * 0.5f + tx) * sc - W * 0.5f), Y = (int)lroundf((y + h * 0.5f + ty) * sc - H * 0.5f);   // (by its centre: bars that cross stay centred)
+  fillPhys(Rect(X, Y, W, H), c);
+}
+void Canvas::poly(const float* xy, int n, u32 c) {
+  if (n < 3 || n > 32) return;
+  float p[64];
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+  for (int i = 0; i < n; i++) {
+    p[2 * i] = (xy[2 * i] + tx) * sc; p[2 * i + 1] = (xy[2 * i + 1] + ty) * sc;
+    x0 = Min(x0, p[2 * i]); x1 = Max(x1, p[2 * i]); y0 = Min(y0, p[2 * i + 1]); y1 = Max(y1, p[2 * i + 1]);
+  }
+  Rect b((int)floorf(x0), (int)floorf(y0), 0, 0);
+  b.w = (int)ceilf(x1) - b.x; b.h = (int)ceilf(y1) - b.y;
+  b = b.intersect(clip);
+  const u32 m = StyleMap(c);
+  for (int py = b.y; py < b.b(); py++)
+    for (int px_ = b.x; px_ < b.r(); px_++) {
+      int k = 0;
+      for (int sy = 0; sy < 4; sy++)
+        for (int sx = 0; sx < 4; sx++) {
+          const float qx = px_ + (sx + 0.5f) * 0.25f, qy = py + (sy + 0.5f) * 0.25f;
+          bool in = false;
+          for (int i = 0, j = n - 1; i < n; j = i++) {
+            const float ax = p[2 * i], ay = p[2 * i + 1], bx = p[2 * j], by = p[2 * j + 1];
+            if ((ay > qy) != (by > qy) && qx < (bx - ax) * (qy - ay) / (by - ay) + ax) in = !in;
+          }
+          k += in;
+        }
+      if (k) plotRaw(px_, py, m, k * 255 / 16);
+    }
+}
+void Canvas::gear(float cx, float cy, float rHole, float rBody, float rOut, float halfW, int teeth, u32 c) {
+  cx = (cx + tx) * sc; cy = (cy + ty) * sc; rHole *= sc; rBody *= sc; rOut *= sc; halfW *= sc;
+  const float step = 6.2831853f / Max(1, teeth);
+  Rect b((int)floorf(cx - rOut - 1), (int)floorf(cy - rOut - 1), 0, 0);
+  b.w = (int)ceilf(cx + rOut + 1) - b.x; b.h = (int)ceilf(cy + rOut + 1) - b.y;
+  b = b.intersect(clip);
+  const u32 m = StyleMap(c);
+  for (int py = b.y; py < b.b(); py++)
+    for (int px_ = b.x; px_ < b.r(); px_++) {
+      int n = 0;
+      for (int sy = 0; sy < 4; sy++)
+        for (int sx = 0; sx < 4; sx++) {   // 16 samples a pixel
+          const float dx = px_ + (sx + 0.5f) * 0.25f - cx, dy = py + (sy + 0.5f) * 0.25f - cy, r = sqrtf(dx * dx + dy * dy);
+          if (r < rHole || r > rOut) continue;
+          if (r <= rBody) { n++; continue; }
+          float a = atan2f(dx, -dy);
+          a -= roundf(a / step) * step;
+          if (fabsf(r * sinf(a)) <= halfW) n++;
+        }
+      if (n) plotRaw(px_, py, m, n * 255 / 16);
+    }
+}
 void Canvas::fillPhys(Rect r, u32 c) {
   r = r.intersect(clip);
   if (r.w <= 0 || r.h <= 0) return;
@@ -843,6 +898,7 @@ void DrawIcon(Canvas* cv, int icon, float x, float y, float s, u32 c) {
       cv->tri(cx + 0.5f * u, cy - 7.5f * u, cx + 0.5f * u, cy - 2.5f * u, cx + 4.5f * u, cy - 5 * u, c);
       break;
     case ICON_GEAR:
+      if (cv->sc != 1.f) { cv->gear(cx, cy, 2.7f * u, 4.7f * u, 7.4f * u, 1.35f * u, 8, c); break; }   // (11.21: other sizes - one smooth shape)
       for (int i = 0; i < 8; i++) {
         float a = i * kPi / 4;
         cv->line(cx + sinf(a) * 4 * u, cy - cosf(a) * 4 * u, cx + sinf(a) * 6.5f * u, cy - cosf(a) * 6.5f * u, 2.2f * u, c);
