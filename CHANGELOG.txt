@@ -1,6 +1,13 @@
 Heist - changelog
 =================
 
+11.28  (13 December 2026)
+
+- HEIST and HEIST Dark, effects: the knobs show their value as a dark fill on the knob with a small dot at the value
+  (the bigger knobs also have a pointer dot), instead of a blue arc. The Input knob is drawn lighter, as designed.
+- Parametric EQ and Filter graphs show their two sections apart: the low band / LP in blue, the high band / HP as a dark
+  line. HEIST Dark's EQ and filter graphs are dark grey, and the fill under the curves is softer in both skins.
+
 11.27  (13 December 2026)
 
 - Preferences > Show tooltips: untick it to hide the help tips that explain each control. The value of a knob or slider

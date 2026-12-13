@@ -86,6 +86,8 @@ extern bool gKnobQuiet;   // 9.68: knobs draw without their value arc (an empty 
 extern float gKnobHov;    // 9.83: the next KnobLook's hover light, 0..1 (fading); -1: from its hot / act
 extern bool gKnobDark;    // 9.75: a small dark knob without a halo (the effects chain's Mix, as designed)
 extern bool gKnobMix;     // 9.80: the mixer strips' knobs (as designed): a black body and a mark where the travel starts
+extern bool gKnobFx;      // 11.28: the effects' knobs in HEIST / HEIST Dark (as designed): the value filled dark on the body, a dot at it
+extern float gKnobFrom;   // 11.28: where such a knob's fill starts, when not at its start or centre (< 0: as usual)
 void ModKnobLook(Canvas& cv, float cx, float cy, int size, float n, float from, float target, float hot);   // (9.83: hot 0..1, fading)
 // The editor lays everything out in logical pixels (1400 x 851); the canvas draws them at the UI size (100 % .. 200 %):
 // every primitive scales its coordinates, text uses faces rasterised at the scaled size. px / w / h / clip / plot are

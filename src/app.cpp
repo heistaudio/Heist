@@ -17224,9 +17224,12 @@ void App::drawFxView(const Strip& st) {
     // 9.75 (measured): Input / Mix / Output 32 px at x 18; the device's controls are placed by their centres
     const bool bigK = Col.hstyle;
     const int ioS = bigK ? 32 : 16;
+    gKnobFx = Col.hstyle && settings.theme <= THEME_HEIST_DARK;   // 11.28 (as designed): the effects' knobs in HEIST / HEIST Dark
     if (FxHasInput(sl.type)) {   // 9.31: Input is on the delays and reverbs (tails go on when it's down)
       knobT = stripT(st, xp0 + FXI_TRIM, 1.f);
+      gKnobFrom = 1.f;   // (11.28: at its default, the top, it shows no fill)
       gknob(sk("in"), x + (bigK ? 19 : 18), SY + (bigK ? 39 : 46), ioS, "Input", "Trim", &sl.trim, 0, 1, 1, false, FmtSlotPct);
+      gKnobFrom = -1.f;
     }
     knobT = stripT(st, xp0 + FXI_MIX, 1.f);
     gknob(sk("mix"), x + (bigK ? 19 : 18), SY + (bigK ? 85 : 91), ioS, "Mix", "Mix", &sl.mix, 0, 1, 1, false, FmtSlotPct);
@@ -17308,6 +17311,7 @@ void App::drawFxView(const Strip& st) {
       }
     }
     gPlainBig = false;
+    gKnobFx = false;
     // displays
     FxDsp* dsp = AtomicLoad(&sl.dsp);
     if (d.display == 1 && dsp && Col.hstyle) {   // 9.75 (as designed): a needle meter - a grey box rounded at the top, an arc
@@ -17352,11 +17356,15 @@ void App::drawFxView(const Strip& st) {
       const bool azg = Col.decor == DECOR_ARCADE;   // Arcade: the sound display's dark screen - a teal curve over a teal wash
       const bool bzg = Col.decor == DECOR_BRICKS;   // Bricks: the sound display's navy screen - a turquoise curve over a turquoise wash
       const bool hzg = Col.decor == DECOR_HEAT;   // Heat: a black screen with a steel edge - an ember-red curve over a dark burn
+      // 11.28 (as designed): HEIST / HEIST Dark - HEIST Dark's screen is dark grey; the fill under the curve as measured in each
+      const bool gl = !hzg && !bzg && !azg && settings.theme <= THEME_HEIST_DARK, gd = gl && settings.theme == THEME_HEIST_DARK;
       if (hzg) { cv.fill(rr, 0xFF000000); cv.frame(rr, 0xFF2A2A2E); } else
       if (bzg) BricksScreen(cv, rr); else
       if (azg) { cv.fill(Rect(rr.x - 1, rr.y - 1, rr.w + 2, rr.h + 2), 0xFF14151C); cv.fill(rr, 0xFF23252E); } else
-      cv.rrect(rr, 3.f, StyleFixed(0xFFBABCBD, 0xFFBABCBD));
-      const u32 gridC = hzg ? 0xFF19191B : bzg ? 0xFF3C465C : azg ? 0xFF34363F : StyleFixed(0xFFA3A5A6, 0xFFA3A5A6), fillC = hzg ? 0x508A160E : bzg ? 0x4035C2AE : azg ? 0x4022D3C5 : StyleFixed(0x559CC0DE, 0x559CC0DE), lineC = hzg ? 0xFFFF4A2A : bzg ? 0xFF35C2AE : azg ? 0xFF22D3C5 : StyleFixed(0xFF73ACDB, 0xFF73ACDB);
+      cv.rrect(rr, 3.f, gd ? 0xFF4C4C4C : StyleFixed(0xFFBABCBD, 0xFFBABCBD));
+      const u32 gridC = hzg ? 0xFF19191B : bzg ? 0xFF3C465C : azg ? 0xFF34363F : gd ? 0xFF595959 : StyleFixed(0xFFA3A5A6, 0xFFA3A5A6),
+                fillC = hzg ? 0x508A160E : bzg ? 0x4035C2AE : azg ? 0x4022D3C5 : gd ? 0x755B717E : gl ? StyleFixed(0x387EACD4, 0x387EACD4) : StyleFixed(0x559CC0DE, 0x559CC0DE),
+                lineC = hzg ? 0xFFFF4A2A : bzg ? 0xFF35C2AE : azg ? 0xFF22D3C5 : StyleFixed(0xFF73ACDB, 0xFF73ACDB);
       for (int dec = 0; dec < 4; dec++)
         for (int m = 2; m <= 10; m++) {
           float f = 2.f * powf(10.f, (float)dec) * m;   // 20 Hz x m x 10^dec ... (from 40 Hz: the edge itself has no line)
@@ -17385,6 +17393,29 @@ void App::drawFxView(const Strip& st) {
           }
         }
         cv.fill(Rect(rr.x, rr.b() - 2, rr.w, 2), lineC);
+      } else if (gl && dsp->bands() == 2) {   // 11.28 (as designed): the two sections apart - the first (Parametric EQ's low
+        // band, Filter's LP) blue over its fill, the second (the high band, the HP) a dark line over a light shade (none in HEIST Dark)
+        const u32 hiLine = gd ? 0xFF41474A : StyleFixed(0xFF45494C, 0xFF45494C), hiShade = StyleFixed(0x1F000000, 0x1F000000);
+        static float ys[2][2048];
+        const int nw = Min(rr.w, 2047);
+        float pu[kFxParams];
+        const float* pv = FxDspUnits(sl.type, sl.p, pu);
+        for (int i = 0; i <= nw; i++) {
+          float f = 20.f * powf(1000.f, (float)i / Max(1, nw));
+          for (int b = 0; b < 2; b++) {
+            float m = dsp->bandResponse(pv, f, b);
+            float dbv = m > 1e-6f ? 20.f * log10f(m) : -60.f;
+            ys[b][i] = rr.y + rr.h * 0.5f - Clamp(dbv, -24.f, 24.f) / 24.f * (rr.h * 0.45f);
+          }
+          for (int b = 0; b < 2; b++) {
+            if (b && gd) break;
+            int iy = (int)lroundf(ys[b][i]);
+            if (iy < rr.b() - 1) cv.fill(Rect(rr.x + i, iy, 1, rr.b() - 1 - iy), b ? hiShade : fillC);
+          }
+        }
+        for (int b = 0; b < 2; b++)
+          for (int i = 1; i <= nw; i++) cv.line((float)rr.x + i - 1, ys[b][i - 1], (float)rr.x + i, ys[b][i], 2.f, b ? hiLine : lineC);
+        cv.fill(Rect(rr.x, rr.b() - 1, rr.w, 1), hiLine);
       } else {
       float prevY = 0;
       for (int i = 0; i <= rr.w; i++) {
@@ -17398,6 +17429,7 @@ void App::drawFxView(const Strip& st) {
         if (i) cv.line((float)rr.x + i - 1, prevY, (float)rr.x + i, yy, 2.f, lineC);
         prevY = yy;
       }
+      if (gl) cv.fill(Rect(rr.x, rr.b() - 1, rr.w, 1), lineC); else   // (11.28: 1 px in HEIST / HEIST Dark, as designed)
       cv.fill(Rect(rr.x, rr.b() - 2, rr.w, 2), lineC);
       }
     } else if (d.display == 2 && dsp) {   // response curve

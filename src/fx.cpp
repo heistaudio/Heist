@@ -715,6 +715,14 @@ struct FxFilterDsp : FxDsp {   // 10.90: as designed - HP 3-pole (a 2-pole state
     if (p[3] > 0.5f) { BiquadT<double> t; t.set(0, sr, p[0], 0.7071067811865476); m *= t.mag(sr, hz); }
     return (float)m;
   }
+  // 11.28: the LP (band 0) and the HP (band 1) on their own (an inactive one: flat)
+  int bands() const override { return 2; }
+  float bandResponse(const float* p, float hz, int band) override {
+    float q[kFxParams];
+    memcpy(q, p, sizeof q);
+    q[band ? 3 : 2] = 0.f;   // (the other section off)
+    return response(q, hz);
+  }
   void reset() override { sv.clear(); lp.clear(); hx[0] = hx[1] = hy[0] = hy[1] = 0; }
 };
 
@@ -954,6 +962,8 @@ struct FxPeq : FxDsp {
   }
   // (designed into its own filters: the display must not touch the ones the audio thread is running)
   float response(const float* p, float hz) override { BiquadT<double> a, b; design(a, b, sr, p); return a.mag(sr * 2, hz) * b.mag(sr * 2, hz); }
+  int bands() const override { return 2; }
+  float bandResponse(const float* p, float hz, int band) override { BiquadT<double> a, b; design(a, b, sr, p); return band ? b.mag(sr * 2, hz) : a.mag(sr * 2, hz); }
   bool aligns() const override { return true; }
   void alignDry(float* L, float* R, int n, int which) override { dry.run(L, R, n, which); }
   void reset() override { lo.clear(); hi.clear(); os[0].clear(); os[1].clear(); dry.clear(); }

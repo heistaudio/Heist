@@ -1820,6 +1820,8 @@ bool gKnobQuiet = false;
 bool gKnobArc = false;   // 10.11: a quiet knob that still shows its value arc (the graph's Variance, set away from 0)
 bool gKnobDark = false;
 bool gKnobMix = false;
+bool gKnobFx = false;
+float gKnobFrom = -1.f;
 float gKnobHov = -1.f;
 void KnobLook(Canvas& cv, float cx, float cy, int size, float n, float from, bool hot, bool act, bool moved) {
   // 9.83: how lit the knob is under the mouse (0..1, fading - Ui::knob's glide; otherwise on / off), in eighths
@@ -1837,21 +1839,33 @@ void KnobLook(Canvas& cv, float cx, float cy, int size, float n, float from, boo
   bool halo = size >= 24 && !dark;
   // centres are on pixel edges (an even-sized knob covers whole pixels)
   float rb = halo ? R * 0.743f : R - 0.5f, rh = halo || dark ? R * 0.34f : R * 0.42f;
+  // 11.28 (as designed): the effects' knobs - the travel from the start (bipolar ones too) to the value filled dark on
+  // the body, always, no arc on the halo; a small navy dot on the halo at the value; 40 px and up, a black dot ringed in
+  // white on the body at the value
+  const bool fxs = gKnobFx && halo && !gKnobMix;
+  if (fxs) from = gKnobFrom >= 0.f ? gKnobFrom : 0.f;   // (a bipolar one too, as designed)
+  const u32 fillC = StyleFixed(0xFF484C4E, 0xFF484C4E);
   u32 haloC = Col.knobHalo ? Col.knobHalo : MixColor(Col.panel, 0xFF000000, 0.135f);   // knobs with a halo always sit on the panel
   u32 body = dark ? StyleFixed(0xFF4A4E4F, 0xFF4A4E4F) : halo && gKnobMix ? StyleFixed(0xFF0D0D0D, 0xFF0D0D0D) : halo ? Col.knobBody : Col.raised;
+  // 11.28 (measured): HEIST Dark's effect knobs are black in a lighter halo; Input (light skin) is paler, as designed
+  if (fxs && !StyleLight() && gKnobFrom < 0.f) { body = 0xFF0C0C0C; haloC = 0xFF7B7B7B; }
+  if (fxs && StyleLight() && gKnobFrom >= 0.f) { body = StyleFixed(0xFFA5ABAE, 0xFFA5ABAE); haloC = StyleFixed(0xFFDADEE0, 0xFFDADEE0); }
   if (hv > 0.f) body = MixStyled(body, MixColor(body, 0xFFFFFFFF, 0.06f), hv);
   const float a0 = -kPi * 0.75f, a1 = kPi * 0.75f;
   float an = a0 + (a1 - a0) * n, af = a0 + (a1 - a0) * from;
-  const bool arcAlways = moved || act || (Col.knobArcAlways && !gKnobQuiet);   // (shown whatever the mouse does)
+  const bool arcAlways = moved || act || (Col.knobArcAlways && !gKnobQuiet) || (fxs && !gKnobQuiet);   // (shown whatever the mouse does)
   bool showArc = arcAlways || hv > 0.f;
   u32 arcC = act ? Col.accentHi : Col.accent;
   if (!arcAlways && hv < 1.f) arcC = halo ? MixStyled(haloC, arcC, hv) : WithA(arcC, (int)lroundf(255 * hv));   // (fading in / out)
+  // (11.28: a fill that reaches an end of the travel runs on round to the slot)
+  auto fillAng = [&](float v) { return v <= 0.0005f ? -kPi - 0.01f : v >= 0.9995f ? kPi + 0.01f : a0 + (a1 - a0) * v; };
+  const float fa0 = fillAng(from), fa1 = fillAng(n);
   float pcx = (cx + cv.tx) * S, pcy = (cy + cv.ty) * S, PR = R * S, prb = rb * S, prh = rh * S;
   int x0 = (int)floorf(pcx - PR - 1), x1 = (int)ceilf(pcx + PR + 1), y0 = (int)floorf(pcy - PR - 1), y1 = (int)ceilf(pcy + PR + 1);
   // the cache key: size, scale, where the centre falls inside its pixel, the arc, the colours (as mapped by the style)
   int fx = (int)floorf(pcx), fy = (int)floorf(pcy);
-  u32 key[10] = {(u32)size | (halo ? 0x10000u : 0) | (showArc ? 0x20000u : 0) | (dark ? 0x40000u : 0), FBits(S), FBits(pcx - fx), FBits(pcy - fy),
-                 showArc ? FBits(an) : 0, showArc ? FBits(af) : 0, StyleMap(body), StyleMap(haloC), showArc ? StyleMap(arcC) : 0, 0x6B6E6F62};
+  u32 key[10] = {(u32)size | (halo ? 0x10000u : 0) | (showArc ? 0x20000u : 0) | (dark ? 0x40000u : 0) | (fxs ? 0x80000u : 0), FBits(S), FBits(pcx - fx), FBits(pcy - fy),
+                 showArc ? FBits(an) : 0, showArc ? FBits(af) : 0, StyleMap(body), StyleMap(haloC), showArc ? StyleMap(fxs ? fillC : arcC) : 0, 0x6B6E6F62};
   bool hit;
   KnobImg* k = KnobFind(key, &hit);
   if (!hit) {
@@ -1871,10 +1885,14 @@ void KnobLook(Canvas& cv, float cx, float cy, int size, float n, float from, boo
             if (d <= prb) {
               if (d < prh) continue;
               if (py > 0 && ax < S * (halo || dark ? 1.2f + 0.2f * ly : 2.f)) continue;   // the keyhole slot
+              if (fxs && showArc) {
+                float a = atan2f(px, -py);
+                if (a >= Min(fa0, fa1) - 0.001f && a <= Max(fa0, fa1) + 0.001f) { carc++; continue; }
+              }
               cb++;
             } else if (halo) {
               if (py > 0 && ax < S * (1.2f + 0.3f * ly)) continue;
-              if (showArc) {
+              if (showArc && !fxs) {
                 float a = atan2f(px, -py);
                 if (a >= Min(af, an) - 0.001f && a <= Max(af, an) + 0.001f) { carc++; continue; }
               }
@@ -1884,10 +1902,20 @@ void KnobLook(Canvas& cv, float cx, float cy, int size, float n, float from, boo
         u32& d = k->px[(y - y0) * w + (x - x0)];
         if (cb) Over(d, body, cb * 255 / 16);
         if (chal) Over(d, haloC, chal * 255 / 16);
-        if (carc) Over(d, arcC, carc * 255 / 16);
+        if (carc) Over(d, fxs ? fillC : arcC, carc * 255 / 16);
       }
   }
   KnobBlit(cv, *k, fx + k->ox, fy + k->oy);
+  if (fxs && showArc) {
+    const float ux = sinf(an), uy = -cosf(an);
+    if (size >= 40) {   // (the pointer: on the middle of the body ring)
+      const float rp = (rh + rb) * 0.5f;
+      cv.circle(cx + ux * rp, cy + uy * rp, R * 0.2f, StyleFixed(0xFFEDF1F3, 0xFFEDF1F2));
+      cv.circle(cx + ux * rp, cy + uy * rp, R * 0.14f, StyleFixed(0xFF262A2B, 0xFF262A2B));
+    }
+    const float rd = (rb + R) * 0.5f;   // (the dot: not on a knob at its start / centre)
+    if (fabsf(n - from) > 0.0005f) cv.circle(cx + ux * rd, cy + uy * rd, size >= 40 ? 1.5f : 1.2f, StyleFixed(0xFF34475A, 0xFF34475A));
+  }
   if (!halo && showArc) cv.arc(cx, cy, R + 1.5f, 1.5f, Min(af, an), Max(af, an) + 0.02f, arcC);   // 9.48: a small knob away from its default shows its arc too
   if (halo && gKnobMix) {   // 9.80 (as designed): the mixer's knobs mark where their travel starts (a bipolar one's centre)
     float ux = sinf(af), uy = -cosf(af), vx = -uy, vy = ux, r0 = rb + 0.2f, r1 = R - 0.2f, hw = 1.f;

@@ -100,6 +100,9 @@ struct FxDsp {
   // 10.94: a hit on the pad whose chain this is (Pad FX, or the played layer's Layer FX): oscillators start over, as designed
   virtual void retrig() {}
   virtual float response(const float* p, float hz) { (void)p; (void)hz; return 1.f; }   // magnitude (for the display)
+  // 11.28: a device of two sections (Parametric EQ: low / high band; Filter: LP / HP) - each one's magnitude, for the display
+  virtual int bands() const { return 1; }
+  virtual float bandResponse(const float* p, float hz, int band) { return band ? 1.f : response(p, hz); }
   // 10.89: a device that runs at twice the rate shifts its sound's phase a little; the dry signal mixed back with it (the
   // slot's Mix: which 0, the chain's Mix: which 1) goes through the same shift here, in place, so the blend stays in phase
   virtual bool aligns() const { return false; }
