@@ -3920,6 +3920,33 @@ static void IconFill(Canvas& cv, int x, int y, const float (*pt)[2], int n, u32 
       if (k) cv.plot(px_, py, c, k * 255 / 64);
     }
 }
+static void IconPath(Canvas& cv, int x, int y, const float (*pt)[2], int n, bool closed, u32 c) {   // 11.17: a 1 px line along a path, 4 x 4 samples, no doubled joints
+  float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
+  for (int i = 0; i < n; i++) { mnx = Min(mnx, pt[i][0]); mxx = Max(mxx, pt[i][0]); mny = Min(mny, pt[i][1]); mxy = Max(mxy, pt[i][1]); }
+  const float sc = cv.sc, ox = (x + cv.tx) * sc, oy = (y + cv.ty) * sc, hw = 0.5f * sc;
+  int ix0 = Max((int)floorf(ox + mnx * sc - hw), cv.clip.x), ix1 = Min((int)ceilf(ox + mxx * sc + hw), cv.clip.r());
+  int iy0 = Max((int)floorf(oy + mny * sc - hw), cv.clip.y), iy1 = Min((int)ceilf(oy + mxy * sc + hw), cv.clip.b());
+  const int segs = closed ? n : n - 1;
+  for (int py = iy0; py < iy1; py++)
+    for (int px_ = ix0; px_ < ix1; px_++) {
+      int k = 0;
+      for (int sy = 0; sy < 4; sy++)
+        for (int sx = 0; sx < 4; sx++) {
+          float qx = px_ + (sx + 0.5f) / 4.f, qy = py + (sy + 0.5f) / 4.f;
+          bool in = false;
+          for (int i = 0; i < segs && !in; i++) {
+            float ax = ox + pt[i][0] * sc, ay = oy + pt[i][1] * sc;
+            float bx = ox + pt[(i + 1) % n][0] * sc, by = oy + pt[(i + 1) % n][1] * sc;
+            float dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+            float t = l2 > 0 ? Clamp(((qx - ax) * dx + (qy - ay) * dy) / l2, 0.f, 1.f) : 0.f;
+            float ex = ax + t * dx - qx, ey = ay + t * dy - qy;
+            in = ex * ex + ey * ey <= hw * hw;
+          }
+          k += in;
+        }
+      if (k) cv.plot(px_, py, c, k * 255 / 16);
+    }
+}
 static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
   auto hl = [&](int x0, int x1, int yy) { cv.fill(Rect(x + x0, y + yy, x1 - x0 + 1, 1), c); };
   auto vl = [&](int xx, int y0, int y1) { cv.fill(Rect(x + xx, y + y0, 1, y1 - y0 + 1), c); };
@@ -3955,18 +3982,29 @@ static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
       R(7.5f, 14, 8.5f, 16); R(12.5f, 14, 13.5f, 16);
       R(3.5f, 16, 17.5f, 18);
       break;
-    case 12: {   // 11.14 the Library's All sounds: a waveform
-      static const float hh[9] = {3, 7, 11, 15, 9, 13, 5, 8, 3};
-      for (int i = 0; i < 9; i++) R(3.f + i * 2, 9.f - hh[i] * 0.5f, 4.f + i * 2, 9.f + hh[i] * 0.5f);
+    case 12: {   // 11.17 the Library's All sounds: a music note - two outlined heads on stems under a beam
+      float hd[2][24][2];
+      for (int h = 0; h < 2; h++)
+        for (int i = 0; i < 24; i++) {
+          float a = i * 6.2831853f / 24, ex = 2.7f * cosf(a), ey = 1.9f * sinf(a), r = -0.45f;
+          hd[h][i][0] = (h ? 14.9f : 5.4f) + ex * cosf(r) - ey * sinf(r);
+          hd[h][i][1] = (h ? 12.6f : 14.6f) + ex * sinf(r) + ey * cosf(r);
+        }
+      IconPath(cv, x, y, hd[0], 24, true, c); IconPath(cv, x, y, hd[1], 24, true, c);
+      const float stem[2][2] = {{8.f, 14.f}, {8.f, 3.6f}}, stem2[2][2] = {{17.5f, 12.f}, {17.5f, 1.4f}};
+      IconPath(cv, x, y, stem, 2, false, c); IconPath(cv, x, y, stem2, 2, false, c);
+      const float beam[4][2] = {{8.f, 3.6f}, {17.5f, 1.4f}, {17.5f, 4.2f}, {8.f, 6.4f}};
+      IconPath(cv, x, y, beam, 4, true, c);
       break;
     }
-    case 11: {   // 11.14 Favourite sounds: a filled star, centred in the folders' box (16 x 15 px, centre 10.5 / 9)
-      float pt[10][2];
-      for (int i = 0; i < 10; i++) {
-        float a = i * 3.14159265f / 5, rr = (i & 1) ? 3.4f : 8.4f;
-        pt[i][0] = 10.5f + sinf(a) * rr; pt[i][1] = 9.8f - cosf(a) * rr;
+    case 11: {   // 11.17 Favourite sounds: an outlined heart, centred in the folders' box (16 x 14.5 px, centre 10.5 / 9)
+      float pt[72][2];
+      for (int i = 0; i < 72; i++) {
+        float t = i * 6.2831853f / 72, st = sinf(t);
+        pt[i][0] = 10.5f + 7.6f * st * st * st;
+        pt[i][1] = 7.9f - 0.475f * (13 * cosf(t) - 5 * cosf(2 * t) - 2 * cosf(3 * t) - cosf(4 * t));
       }
-      IconFill(cv, x, y, pt, 10, c);
+      IconPath(cv, x, y, pt, 72, true, c);
       break;
     }
     case 7:   // a plus
@@ -5471,7 +5509,7 @@ void App::drawBrowserMain() {
       int w = (int)cv.textWidth(FONT_NORMAL, "..");
       Rect r(px, PATH_Y + 1, w + 2, 20);
       bool h = ui.mouseIn(r);
-      cv.text(FONT_NORMAL, (float)px, PATH_Y + 4, "..", h ? HoverInk() : dark);
+      cv.text(FONT_NORMAL, (float)px, PATH_Y + 4, "..", dark);   // (11.17: no hover look in the browser, as designed)
       if (h) hint = "Navigate to parent folder";
       if (h && in.pressed[0]) { Str t = paths[keep]; openFolder(t.c()); }   // (the level above the first one shown)
       px += w + 2;
@@ -5488,7 +5526,7 @@ void App::drawBrowserMain() {
       bool hv = ui.mouseIn(r);
       bool h = hv && (i > 0 || plainSearch);
       cv.pushClip(Rect(LX + 1, PATH_Y + 1, path.w - 2, 20));
-      cv.text(FONT_NORMAL, (float)px, PATH_Y + 4, parts[i].c(), h ? HoverInk() : dark);
+      cv.text(FONT_NORMAL, (float)px, PATH_Y + 4, parts[i].c(), dark);
       cv.popClip();
       if (hv) hint = full[i].c();
       if (h && in.pressed[0]) { Str t = paths[i]; openFolder(t.c()); }   // 10.12: nothing selected after (as designed)
@@ -5636,10 +5674,9 @@ void App::drawBrowserMain() {
     bool h = ui.mouseIn(r.intersect(tree));   // 9.19: the half-shown row at the bottom ends at the tree's edge
     // 10.12 (as designed): the place last clicked stays lit, wherever the list has gone since
     bool cur = items[i].icon >= 0 && items[i].header != 8 && treeSelSet && treeSel == items[i].path;
-    if (cur) {   // 9.72 (as designed): the place shown is a solid blue bar with an edge
-      cv.fill(Rect(LX, ty, Max(0, 115 + d), RH - 1), Col.accent);
-      cv.frame(Rect(LX, ty, Max(0, 115 + d), RH - 1), Col.accentHi);
-    } else if (h && Col.readGuard) cv.fill(Rect(LX, ty, Max(0, 115 + d), RH - 1), MixColor(PanelAt(cv, LX + 2, ty + 2), InkOn(Col.panel), 0.1f));   // (10.23: the row under the mouse a tint - its name stays readable)
+    if (cur) {   // 9.72 (as designed): the place shown is a solid blue bar
+      cv.fill(Rect(LX, ty, Max(0, 115 + d), RH - 1), Col.accent);   // (11.17: a plain bar, no edge - as designed)
+    }
     int x0 = LX - treeScrollX;
     if (items[i].icon < 0) {   // a section: a triangle (down = open, right = closed) that opens / closes it, then its name
       bool shut = treeShut[section & 7];
@@ -5652,7 +5689,7 @@ void App::drawBrowserMain() {
       else cv.tri(x0 + 7.19f, ty + 6.f, x0 + 15.25f, ty + 6.f, x0 + 11.22f, ty + 14.06f, triC);
       Rect tri(x0 + 2, ty, 18, RH);
       if (ui.mouseIn(tri.intersect(tree))) { hint = shut ? "Show this section" : "Hide this section"; if (in.pressed[0]) { treeShut[section & 7] = !shut; in.pressed[0] = false; } }
-      cv.text(FONT_NORMAL, x0 + 23.f, ty + 3, items[i].name, h && items[i].header <= 2 ? HoverInk() : dark);
+      cv.text(FONT_NORMAL, x0 + 23.f, ty + 3, items[i].name, dark);
       if (items[i].header == 7 && (LB.listening() || LB.scanning())) {   // 9.17: the listener's progress
         int tot = LB.listenTotal(), dn = LB.listenDone();
         Str pr = LB.scanning() ? Str("scan") : tot > 0 ? Str::fmt("%d%%", (int)(100.0 * dn / Max(tot, 1))) : Str("typing");
@@ -5660,7 +5697,7 @@ void App::drawBrowserMain() {
       }
     } else {
       OutlineIcon(cv, items[i].icon, x0 + 21, ty + 3, dark);
-      cv.text(FONT_NORMAL, x0 + 44.f, ty + 3, items[i].name, cur ? Col.onAccent : h ? HoverInk() : dark);
+      cv.text(FONT_NORMAL, x0 + 44.f, ty + 3, items[i].name, cur ? Col.onAccent : dark);
       if (items[i].col > 0) cv.fill(Rect(x0 + 16, ty + 4, 3, RH - 8), kPadColours[Clamp(items[i].col - 1, 0, kPadColourCount - 1)]);   // 9.28: colour label
     }
     if (drag == DRAG_FILE && dragMoved && h) {   // 9.28: a folder dropped on the sidebar is a favourite; files on a shortlist join it
@@ -5870,7 +5907,7 @@ void App::drawBrowserMain() {
     Rect nr(123 + d, HEAD_Y2, Max(20, typeX - 123 - d), 20);
     bool nh = ui.mouseIn(nr);
     const char* lab = !simName.empty() ? "Name: most alike" : "Name";
-    cv.text(FONT_NORMAL, 127.f + d, HEAD_Y2 + 3, simName.empty() ? "Name" : lab, nh ? HoverInk() : hdk);
+    cv.text(FONT_NORMAL, 127.f + d, HEAD_Y2 + 3, simName.empty() ? "Name" : lab, hdk);
     auto arrow = [&](int x, int col) {   // the sort arrow of the sorted column (9.72: only when not in plain name order - none by
       if (settings.sortBy != col || !simName.empty()) return;   //  default, as designed)
       if (col == 0 && !settings.sortDesc) return;
@@ -5894,7 +5931,7 @@ void App::drawBrowserMain() {
       Rect tr(typeX, HEAD_Y2, typeW, 20);
       bool th = ui.mouseIn(tr);
       cv.fill(Rect(typeX - 1, HEAD_Y2 + 3, 1, 14), hdk);
-      cv.text(FONT_NORMAL, typeX + 4.f, HEAD_Y2 + 3, "Type", th ? HoverInk() : hdk);
+      cv.text(FONT_NORMAL, typeX + 4.f, HEAD_Y2 + 3, "Type", hdk);
       arrow(typeX + 44, 1);
       if (th) hint = "Click: sort by type";
       if (th && in.pressed[0]) sortClick(1);
@@ -5903,7 +5940,7 @@ void App::drawBrowserMain() {
       Rect sr(sizeX, HEAD_Y2, sizeW, 20);
       bool sh = ui.mouseIn(sr);
       cv.fill(Rect(sizeX - 1, HEAD_Y2 + 3, 1, 14), hdk);
-      cv.text(FONT_NORMAL, sizeX + 4.f, HEAD_Y2 + 3, "Size", sh ? HoverInk() : hdk);
+      cv.text(FONT_NORMAL, sizeX + 4.f, HEAD_Y2 + 3, "Size", hdk);
       arrow(sizeX + 40, 2);
       if (sh) hint = "Click: sort by size";
       if (sh && in.pressed[0]) sortClick(2);
@@ -5919,8 +5956,8 @@ void App::drawBrowserMain() {
     int tw = (int)cv.textWidth(FONT_NORMAL, cap) + 16;
     Rect tr(123 + d + 172 - d + w2 - tw - 4, HEAD_Y2, tw + 4, 20);
     bool th = ui.mouseIn(tr);
-    cv.text(FONT_NORMAL, (float)tr.x + 2, HEAD_Y2 + 3, cap, th ? HoverInk() : hdk);
-    cv.tri(tr.r() - 11.f, HEAD_Y2 + 8.f, tr.r() - 3.f, HEAD_Y2 + 8.f, tr.r() - 7.f, HEAD_Y2 + 13.f, th ? HoverInk() : hdk);   // (10.23: as the heading's names)
+    cv.text(FONT_NORMAL, (float)tr.x + 2, HEAD_Y2 + 3, cap, hdk);
+    cv.tri(tr.r() - 11.f, HEAD_Y2 + 8.f, tr.r() - 3.f, HEAD_Y2 + 8.f, tr.r() - 7.f, HEAD_Y2 + 13.f, hdk);   // (10.23: as the heading's names)
     if (th) hint = "Show one type of sound";
     if (th && in.pressed[0]) {
       int cnt[ST_COUNT] = {};
@@ -5986,7 +6023,6 @@ void App::drawBrowserMain() {
     if (i == sel) cv.fill(row, Col.decor == DECOR_ARCADE ? Col.listSel : Col.accent);   // (Arcade: violet - the light names read on it)
     else if (marked) cv.fill(row, MixColor(Col.accent, Col.listBg, 0.35f));   // 9.28: the rest of a multiple selection
     else if (k & 1) cv.fill(row, Col.soft ? MixColor(Col.listBg, 0xFF000000, 0.07f) : StyleTag(Col.selRow, 4));   // every other row (plain in some styles)
-    if (h && i != sel) cv.fill(row, Col.decor == DECOR_BRICKS ? 0x4035C2AE : WithA(0xFFFFFFFF, 0x18));   // (Bricks: a turquoise wash - white on the white list did not show)
     int kind = EntryKind(en);
     int icon = en.icon == 1 ? 1 : (en.dir ? 0 : kind == FK_MIDI ? 10 : (HeistFileKind(en.name.c()) || IsSynthKitFile(en.name.c()) ? 5 : 4));
     int rx = row.x - listScrollX;
