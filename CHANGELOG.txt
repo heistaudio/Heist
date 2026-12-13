@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.24  (13 December 2026)
+
+- UI scaling: the resize dots (the browser's edge, the browser / pad bank split, the divider above the pad editor and the
+  rows under the browser) are round, all the same size and evenly spaced at every size above 100 % (they came in uneven
+  pairs). 100 % is unchanged.
+
 11.23  (13 December 2026)
 
 - The smooth shapes from 11.21 / 11.22 now show at 100 % (and 200 %) too: buttons' and pattern events' round corners,

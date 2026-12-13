@@ -41,6 +41,7 @@ static int PAD_W = 72;
 static const int PAD_GX = 4, PAD_GY = 4;
 static int PADS_B = 817;                                      // the pad bank's bottom (above the modulation strip; + gExtH)
 static const int TREE_DEF = 115, TREE_MAX = 172, kTreeMin = 64;              // classic: the tree is 115 px, up to 172, down to nothing
+static float DotAt(const Canvas& cv, float first, int i, float step, bool vertical);   // (11.24)
 static const int SPLIT_DEF = 587, SPLIT_MIN = 134;   // the browser / pad bank divider (its dots)
 static int SPLIT_MAX = 805;
 static int gTreeD = 0, gSplitY = SPLIT_DEF;                   // this frame's tree width - default, divider y
@@ -318,6 +319,7 @@ void App::drawUtilSplitter() {
   u32 c = hot ? 0xFF8C8C8C : 0xFF4D4D4D;
   for (int k = 0; k < 7; k++) {
     int y = 419 + gExtH / 2 + k * 6;
+    if (cv.sc != 1.f) { cv.circle(x + 4.f, DotAt(cv, 421.f + gExtH / 2, k, 6.f, true), 2.1f, c); continue; }   // (11.24: other sizes - a round dot, all the same size)
     cv.fill(Rect(x + 3, y, 2, 1), c);
     cv.fill(Rect(x + 2, y + 1, 4, 2), c);
     cv.fill(Rect(x + 3, y + 3, 2, 1), c);
@@ -4184,9 +4186,16 @@ static void VScroll(Canvas& cv, Ui& ui, Input& in, u32 id, Rect track, int conte
   }
 }
 
+// 11.24: the i-th of a row of 7 dots 'step' apart, on an even device-pixel step (rounded one by one they came in pairs);
+//   the row is held by its middle dot (it stays centred), and a hair past the pixel so the dot's own rounding keeps it there
+static float DotAt(const Canvas& cv, float first, int i, float step, bool vertical) {
+  const float t = (float)(vertical ? cv.ty : cv.tx);
+  return (roundf((first + 3 * step + t) * cv.sc) + (i - 3) * lroundf(step * cv.sc) + 0.01f) / cv.sc - t;
+}
 // the browser / pad bank divider: a row of small rounded squares (drag it up or down)
 static void SplitDots(Canvas& cv, u32 c) {
   for (int i = 0; i < 7; i++) {
+    if (cv.sc != 1.f) { cv.circle(DotAt(cv, 137.f, i, 6.f, false), gSplitY + 2.f, 2.1f, c); continue; }   // (11.24: other sizes - a round dot, all the same size)
     cv.fill(Rect(135 + i * 6, gSplitY + 1, 4, 2), c);
     cv.fill(Rect(136 + i * 6, gSplitY, 2, 1), c);
     cv.fill(Rect(136 + i * 6, gSplitY + 3, 2, 1), c);
@@ -6559,7 +6568,7 @@ void App::drawBrowser() {
   }
   if (in.nkeys && !stepsEdit.active && in.mx < LX + gUtilEdge && in.my < B_ROWS_B) browserKeys();
   // splitter dots
-  for (int i = 0; i < 7; i++) cv.circle(LX + LW / 2 - 18.f + i * 6, B_ROWS_B + 13.f, 1.3f, Col.textFaint);
+  for (int i = 0; i < 7; i++) cv.circle(cv.sc != 1.f ? DotAt(cv, LX + LW / 2 - 18.f, i, 6.f, false) : LX + LW / 2 - 18.f + i * 6, B_ROWS_B + 13.f, 1.3f, Col.textFaint);   // (11.24: evenly spaced at every size)
   cv.popClip();
   SplitDots(cv, Col.lineHi);
 }
@@ -12410,7 +12419,12 @@ void App::drawFooter() {
   static const u32 idDiv = HashId("page.divider");
   Rect dz(RX, NAV_Y + 13, RR - RX, 10);
   bool dh = ui.mouseIn(dz) && !ui.menu.open && (ui.active == 0 || ui.active == idDiv);
-  for (int i = 0; i < 7; i++) cv.fill(Rect(RX + (RR - RX) / 2 - 18 + i * 6, NAV_Y + 17, 2, 2), dh || ui.active == idDiv ? Col.text : Col.textDim);
+  for (int i = 0; i < 7; i++) {
+    const int dx = RX + (RR - RX) / 2 - 18 + i * 6;
+    const u32 dc = dh || ui.active == idDiv ? Col.text : Col.textDim;
+    if (cv.sc != 1.f) cv.pbar(DotAt(cv, RX + (RR - RX) / 2 - 18.f, i, 6.f, false), NAV_Y + 17.f, 2.f, 2.f, dc);   // (11.24: other sizes - every dot the same size)
+    else cv.fill(Rect(dx, NAV_Y + 17, 2, 2), dc);
+  }
   if (dh || ui.active == idDiv) cursor = CURSOR_NS;
   if (dh) hint = pageFull ? "Drag up: the Pad Editor back (double-click too)"
                 : editorFull ? "Drag down: the page back (double-click too)" : "Drag up: a bigger waveform. Down: the page over the editor";
@@ -20138,7 +20152,7 @@ void App::drawTransMod() {
   else if (r >= 2 && r <= 9) tmPickType(tag, r - 1);
   else if (r == 11) { settings.tmKeepTrig = !settings.tmKeepTrig; settings.save(); }
   // splitter dots (as under the browser)
-  for (int i = 0; i < 7; i++) cv.circle(LX + LW / 2 - 18.f + i * 6, B_ROWS_B + 13.f, 1.3f, Col.textFaint);
+  for (int i = 0; i < 7; i++) cv.circle(cv.sc != 1.f ? DotAt(cv, LX + LW / 2 - 18.f, i, 6.f, false) : LX + LW / 2 - 18.f + i * 6, B_ROWS_B + 13.f, 1.3f, Col.textFaint);   // (11.24: evenly spaced at every size)
 }
 
 // ---------------------------------------------------------------- presets, engines and kits (Documents/Heist)
