@@ -1,6 +1,16 @@
 Heist - changelog
 =================
 
+11.25  (13 December 2026)
+
+- Pattern: new events take the velocity last set (by the velocity lane or a Drag Edits velocity drag) instead of always
+  100 %.
+- The waveform strip's A / F, auto zoom and zoom - + pictures are drawn as clean shapes at 100 % too.
+- The waveform is drawn smooth at every UI size: per screen pixel, with smooth top and bottom edges (it was stepped at
+  100 % and blocky when scaled up).
+- Heat: the pad mode drop-down's arrow (next to Normal) is easy to see.
+- Browser: Favourite sounds shows an outlined heart again, a better shaped one.
+
 11.24  (13 December 2026)
 
 - UI scaling: the resize dots (the browser's edge, the browser / pad bank split, the divider above the pad editor and the

@@ -361,6 +361,7 @@ struct App {
   // long events, the step clipboard, the event and graph menus
   int addButton = 0, delButton = 1;
   int paintFrom = 0, paintTo = 0, paintCycle = 0, paintBase = 127;
+  int paintStart = 0;   // 11.25: the step a stroke began on (its velocity becomes the last one set)
   bool paintMoved = false;   // 9.88: the stroke has gone up / down
   // 9.89 (measured): a stroke starts on an empty step or an event alike; its Drag Edits graph values as the
   // press found them (the steps keep theirs when their events are erased) and how far up / down it has gone (in the
@@ -1085,7 +1086,7 @@ struct App {
   int stepAtX(int x, int L) const;
   float hZoom = 1;          // grid zoom (1 = the pattern fills the width)
   int hScroll = 0;
-  // (9.89: lastVel is gone - new events are at full velocity)
+  int lastVel = 127;   // 11.25: new events take the velocity last set (by the velocity lane or a Drag Edits velocity drag), as designed
   bool tipNow = false;      // show the tooltip at once (values while dragging)
   bool ghKnobHot = false;   // 9.77: the mouse was over a graph lane's knob (the wheel turns it rather than scrolling the grid)
   bool tipSoon = false;     // 9.77: show this frame's tooltip at once (a knob turned with the wheel)

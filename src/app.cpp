@@ -4099,13 +4099,15 @@ static void OutlineIconRaw(Canvas& cv, int kind, int x, int y, u32 c) {
       IconPath(cv, x, y, beam, 4, true, c);
       break;
     }
-    case 11: {   // 11.21 Favourite sounds: an outlined star, the heart's size (16 x 15 px, centred 10.5 / 9)
-      float pt[10][2];
-      for (int i = 0; i < 10; i++) {
-        float a = i * 3.14159265f / 5, rr = (i & 1) ? 3.3f : 7.89f;
-        pt[i][0] = 10.5f + sinf(a) * rr; pt[i][1] = 9.85f - cosf(a) * rr;
+    case 11: {   // 11.25 Favourite sounds: an outlined heart (the classic heart curve - round lobes, a soft dip, a point), the
+                 //   icons' width, a little shorter (15 x 12.6 px, centred 10.5 / 9.85)
+      float pt[40][2];
+      for (int i = 0; i < 40; i++) {
+        const float t = i * 6.2831853f / 40, st = sinf(t);
+        const float hx = 16.f * st * st * st, hy = 13.f * cosf(t) - 5.f * cosf(2 * t) - 2.f * cosf(3 * t) - cosf(4 * t);
+        pt[i][0] = 10.5f + hx * (7.5f / 16.f); pt[i][1] = 9.85f - (hy + 2.54f) * (12.6f / 28.92f);   // (15 x 12.6: wider than tall)
       }
-      IconPath(cv, x, y, pt, 10, true, c);
+      IconPath(cv, x, y, pt, 40, true, c);
       break;
     }
     case 7:   // a plus
@@ -7607,7 +7609,8 @@ void App::drawPadBankIn() {
     cv.textBox(FONT_NORMAL, Rect(mr.x + 3, mr.y, 120, mr.h), modeNames[pm], Col.icon);
     cv.popClip();
     float tx = (float)mr.r() - 11, ty = mr.y + 7.f;
-    const u32 mta = Col.readGuard ? MixColor(InkOn(Col.infoBg), Col.infoBg, 0.15f) : Col.panel;   // (10.23: the arrow seen on the dark box)
+    u32 mta = Col.readGuard ? MixColor(InkOn(Col.infoBg), Col.infoBg, 0.15f) : Col.panel;   // (10.23: the arrow seen on the dark box)
+    if (Col.decor == DECOR_HEAT) mta = Col.icon;   // (11.25: Heat - it was lost on the box; the box's own ink)
     DdArrow(cv, tx, ty, mta);
     if (mh) hint = Str::fmt("Pad input mode: %s", modeNames[pm]).c();
     refLearn("Pad Mode", nullptr, MAPTYPE_CONT);   // 9.79: learnable (as designed: "Engine 1" / "Pad Mode", 0 - 1 over the modes)
@@ -11114,6 +11117,7 @@ void App::drawLane(Rect lane, int pad, int type, int L, bool nowCol, int playSte
     if (settings.rightClickMenu && !in.alt) graphMenu(pad, type, hover, in.mx, in.my);   // 9.24: the graph context menu
     else if (canEdit && (settings.rightClickMenu || !in.alt)) {
       P.set(type, pad, hover, li.def);
+      if (type == LANE_VEL && P.vel[pad][hover]) lastVel = P.vel[pad][hover];   // (11.25: a reset sets it too)
       // 10.4 (as designed, side by side): held and dragged, the right button resets every step it passes (it reset
       //   only the step it was pressed on)
       stepDraw = 10;
@@ -11127,7 +11131,7 @@ void App::drawLane(Rect lane, int pad, int type, int L, bool nowCol, int playSte
     else {
       const int sa = stepAtX(Min(velLastX, in.mx), L), sb2 = stepAtX(Max(velLastX, in.mx), L);
       for (int s2 = sa; s2 <= sb2; s2++)
-        if (type != LANE_VEL || P.vel[pad][s2]) P.set(type, pad, s2, li.def);
+        if (type != LANE_VEL || P.vel[pad][s2]) { P.set(type, pad, s2, li.def); if (type == LANE_VEL) lastVel = P.vel[pad][s2]; }
       velLastX = in.mx;
       char t[24];
       FormatLane(type, li.def, t);
@@ -11146,14 +11150,14 @@ void App::drawLane(Rect lane, int pad, int type, int L, bool nowCol, int playSte
       laneY0 = in.my;
       laneStep0 = hover;
       laneV0 = hover >= 0 ? P.get(type, pad, hover) : li.def;
-      if (in.dbl && hover >= 0) { P.set(type, pad, hover, li.def); stepDraw = 0; }
+      if (in.dbl && hover >= 0) { P.set(type, pad, hover, li.def); if (type == LANE_VEL && P.vel[pad][hover]) lastVel = P.vel[pad][hover]; stepDraw = 0; }
     }
   }
   if (stepDraw == 3 && laneDrawPad == pad && laneDrawType == type) {
     if (!in.down[0]) stepDraw = 0;
     else if (in.shift && laneStep0 >= 0) {   // 9.24: SHIFT: fine control of the clicked step
       int v = (int)lroundf(laneV0 + (laneY0 - in.my) * (li.mx - li.mn) / (float)(lane.h - 2) / 5.f);
-      if (type != LANE_VEL || P.vel[pad][laneStep0]) P.set(type, pad, laneStep0, v);
+      if (type != LANE_VEL || P.vel[pad][laneStep0]) { P.set(type, pad, laneStep0, v); if (type == LANE_VEL) lastVel = P.vel[pad][laneStep0]; }
       char t[24];
       FormatLane(type, P.get(type, pad, laneStep0), t);
       hint = Str::fmt("%s: step %d to %s", li.name, laneStep0 + 1, t).c();
@@ -11164,7 +11168,7 @@ void App::drawLane(Rect lane, int pad, int type, int L, bool nowCol, int playSte
       if (in.alt) { if (laneAltValue == -99999) laneAltValue = v; v = laneAltValue; }   // Alt: a run of the same value
       int sa = stepAtX(Min(velLastX, in.mx), L), sb2 = stepAtX(Max(velLastX, in.mx), L);
       for (int s2 = sa; s2 <= sb2; s2++)
-        if (type != LANE_VEL || P.vel[pad][s2]) P.set(type, pad, s2, v);
+        if (type != LANE_VEL || P.vel[pad][s2]) { P.set(type, pad, s2, v); if (type == LANE_VEL) lastVel = P.vel[pad][s2]; }
       velLastX = in.mx;
       char t[24];
       FormatLane(type, Clamp(v, li.mn, li.mx), t);
@@ -11425,7 +11429,7 @@ void App::eventMenuResult() {
     int tl = P.tlen(pad);
     for (int s2 = step; s2 < tl; s2++) {   // 9.74 (as designed): the pattern replaces what was there
       if (InsertWants(act - 200, s2 - step)) {
-        if (!P.vel[pad][s2]) P.vel[pad][s2] = 127;   // (9.89: new events at full velocity)
+        if (!P.vel[pad][s2]) P.vel[pad][s2] = (u8)Clamp(lastVel, 1, 127);   // (11.25: new events at the velocity last set)
         RemixClaim(P, pad, s2);
       } else StepClear(P, pad, s2);
     }
@@ -12028,22 +12032,21 @@ void App::drawGrid() {
           stepDraw = 7;
           longRow = pad;
           longStep = mouseStep;
-          P.vel[pad][mouseStep] = 127;
+          P.vel[pad][mouseStep] = (u8)Clamp(lastVel, 1, 127);   // (11.25: at the velocity last set)
           P.dur[pad][mouseStep] = 0;
           RemixClaim(P, pad, mouseStep);
-          if (!running) e.post(MSG_TRIGGER, pad, 127);
+          if (!running) e.post(MSG_TRIGGER, pad, Clamp(lastVel, 1, 127));
         } else {
           // a stroke (9.89, measured): from an empty step or from an event alike - along the row it adds
           // events to the empty steps it passes (never removes any); up / down then moves the Drag Edits graph of every event
           // in its stretch, each from its own value, new ones too (an event that is clicked and dragged up / down is a
-          // stretch of one). New events are at full velocity (9.89: the user's call - the design starts them at the last
-          // velocity used)
+          // stretch of one). New events start at the last velocity set (11.25, as designed; 9.89-11.24 used full velocity)
           clearSel();
           stepDraw = 1;
           addButton = addBtn;
-          paintFrom = paintTo = mouseStep;
+          paintFrom = paintTo = paintStart = mouseStep;
           paintCycle = 0;
-          paintBase = 127;
+          paintBase = Clamp(lastVel, 1, 127);   // (11.25: new events at the velocity last set, as designed)
           paintMoved = false;
           paintDelta = 0;
           sdLastY = in.my;
@@ -12200,6 +12203,7 @@ void App::drawGrid() {
               v = (int)lroundf(v0 * f);
             } else v = v0 + (int)lroundf(paintDelta);
             P.vel[drawRow][s2] = (u8)Clamp(v, 1, 127);
+            if (s2 == paintStart) lastVel = P.vel[drawRow][s2];   // (the event the stroke began on)
           } else P.set(p->dragLane, drawRow, s2, paintG0[s2] + (int)lroundf(paintDelta));
         }
         k++;
@@ -12273,6 +12277,7 @@ void App::drawGrid() {
       sdLastY = in.my;
       int v = (int)lroundf(dragVal0);
       P.set(p->dragLane, drawRow, drawLast, v);
+      if (p->dragLane == LANE_VEL && P.vel[drawRow][drawLast]) lastVel = P.vel[drawRow][drawLast];
     }
   } else if (stepDraw == 6) {   // the selection: the first way it moves decides - up / down its values, sideways a move (ALT copies)
     if (!in.down[0]) stepDraw = 0;
@@ -12287,7 +12292,7 @@ void App::drawGrid() {
         int d = (int)lroundf(selAcc);
         for (int r = 0; r < Pattern::kRows; r++)
           for (int s2 = 0; s2 < Pattern::kMaxSteps; s2++)
-            if (moveSel[r][s2] && P.vel[r][s2] && !P.trackLocked(r)) P.set(p->dragLane, r, s2, moveSnap.get(p->dragLane, r, s2) + d);
+            if (moveSel[r][s2] && P.vel[r][s2] && !P.trackLocked(r)) { P.set(p->dragLane, r, s2, moveSnap.get(p->dragLane, r, s2) + d); if (p->dragLane == LANE_VEL && r == moveRow0 && s2 == moveStep0) lastVel = P.vel[r][s2]; }
         hint = Str::fmt("%s of the selection: %+d", dli.name, d).c();
         tipNow = true;
         mouseTip();   // (9.77: by the mouse - it was under whatever was hit-tested last)
@@ -13377,28 +13382,41 @@ void App::drawWaveMain() {
         }
         continue;
       }
-      // 10.1 (as designed, and smoother): each column takes in half a column either side, so the trace is solid
-      //   (thin 1 px spikes with light gaps between them looked striped), and its two ends are soft - the end pixels are
-      //   only as dark as they are covered - so it doesn't flicker by whole pixels while the view moves
-      float pmn = 0, pmx = 0;
-      for (int x = 0; x < wv.w; x++) {
-        double fa = (viewA + (viewB - viewA) * x / wv.w) * s->frames, fb = (viewA + (viewB - viewA) * (x + 1) / wv.w) * s->frames;
-        const double half = (fb - fa) * 0.5;
-        float mn, mx;
-        colMinMax(c, fa - half, fb + half, &mn, &mx);
-        float y0 = cy - mx * amp, y1 = cy - mn * amp;
-        if (x > 0) { y0 = Min(y0, cy - pmn * amp); y1 = Max(y1, cy - pmx * amp); }   // join to the previous column
-        const float ya = Min(y0, y1) - 0.5f, yb = Max(ya + 1.f, Max(y0, y1) + 0.5f);   // (centred on the value)
-        const int xx = wv.x + x, ia = (int)ceilf(ya), ib = (int)floorf(yb);
-        if (ib > ia) {   // the solid part (split where the lanes meet: each lane's own colour)
-          const int sp = Clamp(laneSplit, ia, ib);
-          if (sp > ia) cv.fill(Rect(xx, ia, 1, sp - ia), traceAt(ia));
-          if (ib > sp) cv.fill(Rect(xx, sp, 1, ib - sp), traceAt(sp));
+      // 11.25: drawn per device pixel, its top and bottom edges smooth lines (it was one logical pixel a column with hard
+      //   sides - a stair at 100 %, blocks at larger UI sizes). Each column takes in half a column either side (10.1:
+      //   the trace stays solid, no stripes); between the two edges it is filled
+      {
+        const float scl = cv.sc, oxl = (float)cv.tx, oyl = (float)cv.ty;
+        const int Wd = Max(1, (int)lroundf(wv.w * scl)), X0 = (int)lroundf((wv.x + oxl) * scl);
+        float* topY = (float*)malloc(sizeof(float) * 2 * (Wd + 1));   // (this draw's own: windows may draw at once)
+        if (!topY) continue;
+        float* botY = topY + Wd + 1;
+        for (int j = 0; j <= Wd; j++) {
+          const double fa = (viewA + (viewB - viewA) * j / Wd) * s->frames, fb = (viewA + (viewB - viewA) * (j + 1) / Wd) * s->frames;
+          const double half = (fb - fa) * 0.5;
+          float mn, mx;
+          colMinMax(c, fa - half, fb + half, &mn, &mx);
+          topY[j] = cy - mx * amp; botY[j] = cy - mn * amp;
         }
-        const float ca = (float)ia - ya, cb = yb - (float)ib;   // (yb >= ya + 1: the ends are two rows)
-        if (ca > 0.02f) cv.fill(Rect(xx, ia - 1, 1, 1), WithA(traceAt(ia - 1), (u8)Clamp((int)(ca * 255), 0, 255)));
-        if (cb > 0.02f) cv.fill(Rect(xx, ib, 1, 1), WithA(traceAt(ib), (u8)Clamp((int)(cb * 255), 0, 255)));
-        pmn = mn; pmx = mx;
+        const float tw = 1.f;   // the trace's thickness (logical px)
+        for (int j = 0; j < Wd; j++) {
+          const float lx0 = (X0 + j + 0.5f) / scl - oxl, lx1 = (X0 + j + 1.5f) / scl - oxl;
+          // the solid part between the edges (device rows wholly inside)
+          const float dt = (Min(topY[j], botY[j]) + oyl) * scl, db = (Max(topY[j], botY[j]) + oyl) * scl;   // (edge centre to edge centre;
+          const int ia = (int)lroundf(dt), ib = (int)lroundf(db);                                                //  the edges' lines go half over)
+          if (ib > ia) {
+            const int spD = (int)lroundf((laneSplit + oyl) * scl);
+            const int sp = Clamp(spD, ia, ib);
+            if (sp > ia) cv.fillPhys(Rect(X0 + j, ia, 1, sp - ia), traceAt(laneSplit - 1));
+            if (ib > sp) cv.fillPhys(Rect(X0 + j, sp, 1, ib - sp), traceAt(laneSplit));
+          }
+          if (j + 1 < Wd) {
+            cv.line(lx0, topY[j], lx1, topY[j + 1] + 0.002f, tw, traceAt((int)topY[j]));   // (+0.002: never snapped as a level line)
+            if (fabsf(botY[j] - topY[j]) > 0.25f || fabsf(botY[j + 1] - topY[j + 1]) > 0.25f)
+              cv.line(lx0, botY[j], lx1, botY[j + 1] + 0.002f, tw, traceAt((int)botY[j]));
+          }
+        }
+        free(topY);
       }
     }
     // 9.69 (as designed): outside the markers the waveform is greyed
@@ -13843,8 +13861,7 @@ void App::drawWaveMain() {
       if (on) c = ShownContrast(StyleMap(Col.accent), sb) < 3.f ? MixColor(Col.accent, ink, 0.45f) : Col.accent;
       else c = h ? ink : MixColor(ink, Col.rulerBg, 0.3f);
     }
-    if (cv.sc == 1.f) cv.pixmap(ic.x, ic.y, ic.w, ic.h, ic.px, c);
-    else WaveStripIcon(cv, k, (float)ic.x, (float)ic.y, c);   // (11.22: other sizes - drawn as shapes, bars on whole pixels)
+    WaveStripIcon(cv, k, (float)ic.x, (float)ic.y, c);   // (11.22: drawn as shapes, bars on whole pixels; 11.25: at 100 % too)
     if (h && tips[k]) {
       hint = k < 2 ? Str::fmt("%s: %s", tips[k], on ? "On" : "Off") : Str(tips[k]);
       hint.whole = true;   // 10.1 (as designed): "... - Snap To Start And End Markers" whole
