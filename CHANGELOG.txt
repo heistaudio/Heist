@@ -1,6 +1,11 @@
 Heist - changelog
 =================
 
+11.13  (12 December 2026)
+
+- Mixers (tall strips), HEIST and HEIST Dark: the meter's dB scale marks every 3 dB only where each number has room;
+  on a shorter meter it marks every 6 dB, so the numbers no longer run into each other.
+
 11.12  (12 December 2026)
 
 - Captions: the tails of g, p and y are no longer cut at 100 % either ("Drag Edits", "Playback").

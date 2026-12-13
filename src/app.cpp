@@ -16105,10 +16105,10 @@ void App::drawStrip(int x, const Strip& st, int view) {
     chanMeter(mr, *stripRun(st));
     {   // the scale: dB under 0, every 6 (3 ... 87), down the meter's left side
       // 11.11 (as designed, HEIST / HEIST Dark): every 3 dB (3, 6 ... 87), dark like the strip's captions - where 30
-      // numbers fit; the other skins keep theirs
+      // numbers fit (11.13: 10 px each - lh 300), every 6 below that; the other skins keep theirs
       int top = mr.y + 8, lh = mr.b() - top;
       bool gl = settings.theme == THEME_HEIST || settings.theme == THEME_HEIST_DARK;
-      int step = gl && lh >= 216 ? 3 : 6;
+      int step = gl && lh >= 300 ? 3 : 6;   // 11.13: 3 dB only where each number has 10 px
       for (int d = 3; d < 90; d += step) {
         int yy = top + d * lh / 90;
         char nb[4];
