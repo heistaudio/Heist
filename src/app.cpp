@@ -1,4 +1,5 @@
 // Heist editor - classic layout, DAW-style pattern grid, themed.
+#include <atomic>
 #include "app.h"
 #include "icons3d.h"
 #include <ctype.h>
@@ -3863,10 +3864,64 @@ static void FileIconStrokes(Canvas& cv, int kind, int x, int y, u32 c) {
       cv.plot(ix + mx, iy + my, c, v);
     }
 }
+// 11.20: the drawn icons (outline icons, padlock, die) are measured into a mask once per shape, size and position within the
+// pixel (1/8 px) and kept - drawn sample by sample every frame they cost 12 ms a frame on the Pattern page (11.14-11.19)
+struct IconCap { bool on = false; int ox = 0, oy = 0, w = 0, h = 0; u8* m = nullptr; };
+static IconCap gIconCap;
+static float gIconOffX = 0, gIconOffY = 0;   // (device px: while a mask is measured, the shape moved to its 1/8 px step)
+static std::atomic_flag gIconLock = ATOMIC_FLAG_INIT;   // (one cache for every open Heist window - their draws can overlap)
+static inline void IconPut(Canvas& cv, int x, int y, u32 c, int cov) {   // c 0: a cut-out (takes cover away)
+  if (!gIconCap.on) { cv.plot(x, y, c, cov); return; }
+  const int mx = x - gIconCap.ox, my = y - gIconCap.oy;
+  if (mx < 0 || my < 0 || mx >= gIconCap.w || my >= gIconCap.h) return;
+  u8& v = gIconCap.m[my * gIconCap.w + mx];
+  v = c ? (u8)(255 - (255 - v) * (255 - cov) / 255) : (u8)(v * (255 - cov) / 255);
+}
+template <class F> static void CachedIcon(Canvas& cv, u32 key, float lx, float ly, float lw, float lh, u32 c, F draw) {
+  struct Ent { u32 key; float sc; int fx, fy, w, h; u8* m; };
+  static Ent cache[192];
+  static int used = 0, next = 0;
+  const float dx = (lx + cv.tx) * cv.sc, dy = (ly + cv.ty) * cv.sc;
+  // the position in 1/8 px steps: the whole pixel and the step within it (rounding up to the next pixel carries)
+  const int qx = (int)lroundf(dx * 8.f), qy = (int)lroundf(dy * 8.f);
+  const int fx = qx & 7, fy = qy & 7, bx0 = (qx - fx) / 8, by0 = (qy - fy) / 8;
+  const int w = (int)ceilf(lw * cv.sc) + 6, h = (int)ceilf(lh * cv.sc) + 6;
+  const int bx = bx0 - 3, by = by0 - 3;
+  while (gIconLock.test_and_set(std::memory_order_acquire)) {}
+  Ent* e = nullptr;
+  for (int i = 0; i < used; i++)
+    if (cache[i].key == key && cache[i].sc == cv.sc && cache[i].fx == fx && cache[i].fy == fy && cache[i].w == w && cache[i].h == h) { e = &cache[i]; break; }
+  if (!e) {
+    if (used < 192) e = &cache[used++];
+    else { e = &cache[next]; next = (next + 1) % 192; free(e->m); }
+    *e = Ent{key, cv.sc, fx, fy, w, h, (u8*)calloc((size_t)w * h, 1)};
+    // measured as if it stood at this step within the pixel: the same mask then fits wherever it lands on that step
+    gIconOffX = bx0 + fx / 8.f - dx; gIconOffY = by0 + fy / 8.f - dy;
+    const Rect clip0 = cv.clip;
+    cv.clip = Rect(bx, by, w, h);
+    gIconCap = IconCap{true, bx, by, w, h, e->m};
+    if (e->m) draw();
+    gIconCap.on = false;
+    gIconOffX = gIconOffY = 0;
+    cv.clip = clip0;
+  }
+  if (e->m)
+    for (int my = 0; my < h; my++) {
+      const int py = by + my;
+      if (py < cv.clip.y || py >= cv.clip.b()) continue;
+      for (int mx = 0; mx < w; mx++) {
+        const u8 v = e->m[my * w + mx];
+        const int px_ = bx + mx;
+        if (v && px_ >= cv.clip.x && px_ < cv.clip.r()) cv.plot(px_, py, c, v);
+      }
+    }
+  gIconLock.clear(std::memory_order_release);
+}
+static inline u32 IconKey(u32 a, u32 b = 0, u32 c = 0, u32 d = 0) { const u32 v[4] = {a, b, c, d}; u32 h = 2166136261u; for (int i = 0; i < 4; i++) { h ^= v[i]; h *= 16777619u; } return h; }
 // 11.14: the outline icons' strokes with each pixel's exact share - a bar (its area) or a slanted 1 px stroke (8 x 8
 // samples) - so a stroke on a pixel edge is two even half-grey columns, as designed (the general shapes' edges are softer)
 static void IconBar(Canvas& cv, float x0, float y0, float x1, float y1, u32 c) {
-  x0 = (x0 + cv.tx) * cv.sc; x1 = (x1 + cv.tx) * cv.sc; y0 = (y0 + cv.ty) * cv.sc; y1 = (y1 + cv.ty) * cv.sc;
+  x0 = (x0 + cv.tx) * cv.sc + gIconOffX; x1 = (x1 + cv.tx) * cv.sc + gIconOffX; y0 = (y0 + cv.ty) * cv.sc + gIconOffY; y1 = (y1 + cv.ty) * cv.sc + gIconOffY;
   int ix0 = Max((int)floorf(x0), cv.clip.x), ix1 = Min((int)ceilf(x1), cv.clip.r());
   int iy0 = Max((int)floorf(y0), cv.clip.y), iy1 = Min((int)ceilf(y1), cv.clip.b());
   for (int py = iy0; py < iy1; py++) {
@@ -3874,12 +3929,12 @@ static void IconBar(Canvas& cv, float x0, float y0, float x1, float y1, u32 c) {
     for (int px_ = ix0; px_ < ix1; px_++) {
       float fx = Min(x1, px_ + 1.f) - Max(x0, (float)px_);
       int cov = (int)lroundf(fx * fy * 255.f);
-      if (cov > 0) cv.plot(px_, py, c, Min(cov, 255));
+      if (cov > 0) IconPut(cv, px_, py, c, Min(cov, 255));
     }
   }
 }
 static void IconStroke(Canvas& cv, float ax, float ay, float bx, float by, u32 c) {   // 1 px wide, square ends
-  ax = (ax + cv.tx) * cv.sc; bx = (bx + cv.tx) * cv.sc; ay = (ay + cv.ty) * cv.sc; by = (by + cv.ty) * cv.sc;
+  ax = (ax + cv.tx) * cv.sc + gIconOffX; bx = (bx + cv.tx) * cv.sc + gIconOffX; ay = (ay + cv.ty) * cv.sc + gIconOffY; by = (by + cv.ty) * cv.sc + gIconOffY;
   float dx = bx - ax, dy = by - ay, len = sqrtf(dx * dx + dy * dy);
   if (len < 1e-3f) return;
   float ux = dx / len, uy = dy / len, hw = 0.5f * cv.sc;
@@ -3894,14 +3949,14 @@ static void IconStroke(Canvas& cv, float ax, float ay, float bx, float by, u32 c
           float along = qx * ux + qy * uy, across = qx * uy - qy * ux;
           if (along >= 0 && along <= len && across >= -hw && across <= hw) n++;
         }
-      if (n) cv.plot(px_, py, c, n * 255 / 64);
+      if (n) IconPut(cv, px_, py, c, n * 255 / 64);
     }
 }
 static void IconFill(Canvas& cv, int x, int y, const float (*pt)[2], int n, u32 c) {   // 11.14: a filled outline, 8 x 8 samples
   float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
   for (int i = 0; i < n; i++) { mnx = Min(mnx, pt[i][0]); mxx = Max(mxx, pt[i][0]); mny = Min(mny, pt[i][1]); mxy = Max(mxy, pt[i][1]); }
-  auto X = [&](float v) { return (v + x + cv.tx) * cv.sc; };
-  auto Y = [&](float v) { return (v + y + cv.ty) * cv.sc; };
+  auto X = [&](float v) { return (v + x + cv.tx) * cv.sc + gIconOffX; };
+  auto Y = [&](float v) { return (v + y + cv.ty) * cv.sc + gIconOffY; };
   int ix0 = Max((int)floorf(X(mnx)), cv.clip.x), ix1 = Min((int)ceilf(X(mxx)), cv.clip.r());
   int iy0 = Max((int)floorf(Y(mny)), cv.clip.y), iy1 = Min((int)ceilf(Y(mxy)), cv.clip.b());
   for (int py = iy0; py < iy1; py++)
@@ -3917,13 +3972,13 @@ static void IconFill(Canvas& cv, int x, int y, const float (*pt)[2], int n, u32 
           }
           k += in;
         }
-      if (k) cv.plot(px_, py, c, k * 255 / 64);
+      if (k) IconPut(cv, px_, py, c, k * 255 / 64);
     }
 }
 static void IconPath(Canvas& cv, int x, int y, const float (*pt)[2], int n, bool closed, u32 c) {   // 11.17: a 1 px line along a path, 4 x 4 samples, no doubled joints
   float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
   for (int i = 0; i < n; i++) { mnx = Min(mnx, pt[i][0]); mxx = Max(mxx, pt[i][0]); mny = Min(mny, pt[i][1]); mxy = Max(mxy, pt[i][1]); }
-  const float sc = cv.sc, ox = (x + cv.tx) * sc, oy = (y + cv.ty) * sc, hw = 0.5f * sc;
+  const float sc = cv.sc, ox = (x + cv.tx) * sc + gIconOffX, oy = (y + cv.ty) * sc + gIconOffY, hw = 0.5f * sc;
   int ix0 = Max((int)floorf(ox + mnx * sc - hw), cv.clip.x), ix1 = Min((int)ceilf(ox + mxx * sc + hw), cv.clip.r());
   int iy0 = Max((int)floorf(oy + mny * sc - hw), cv.clip.y), iy1 = Min((int)ceilf(oy + mxy * sc + hw), cv.clip.b());
   const int segs = closed ? n : n - 1;
@@ -3944,10 +3999,10 @@ static void IconPath(Canvas& cv, int x, int y, const float (*pt)[2], int n, bool
           }
           k += in;
         }
-      if (k) cv.plot(px_, py, c, k * 255 / 16);
+      if (k) IconPut(cv, px_, py, c, k * 255 / 16);
     }
 }
-static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
+static void OutlineIconRaw(Canvas& cv, int kind, int x, int y, u32 c) {
   auto hl = [&](int x0, int x1, int yy) { cv.fill(Rect(x + x0, y + yy, x1 - x0 + 1, 1), c); };
   auto vl = [&](int xx, int y0, int y1) { cv.fill(Rect(x + xx, y + y0, 1, y1 - y0 + 1), c); };
   auto R = [&](float x0, float y0, float x1, float y1) { IconBar(cv, x + x0, y + y0, x + x1, y + y1, c); };   // (11.14)
@@ -4028,6 +4083,11 @@ static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
       break;
     }
   }
+}
+static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {   // (11.20: the drawn ones from their kept masks)
+  if (kind == 0 || kind == 1 || kind == 2 || kind == 3 || kind == 6 || kind == 11 || kind == 12)
+    CachedIcon(cv, IconKey(1, (u32)kind), (float)x, (float)y, 21.f, 19.f, c, [&] { OutlineIconRaw(cv, kind, x, y, 0xFFFFFFFF); });
+  else OutlineIconRaw(cv, kind, x, y, c);
 }
 // the classic breadcrumb separator: a thin chevron as tall as the path bar
 static void Crumb(Canvas& cv, int x, int y0, int y1, u32 c) {
@@ -6487,16 +6547,15 @@ static void FlatRRect(float (*pt)[2], int& n, float x0, float y0, float x1, floa
       pt[n][0] = cxs[k] + cosf(ang) * r; pt[n][1] = cys[k] - sinf(ang) * r; n++;
     }
 }
-static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float a) {   // centred on cx, cy; h logical px tall
+static void LockPicRaw(Canvas& cv, float cx, float cy, float h, bool closed, u32 ink, u32 bg, int part) {   // part 0 / 1: a shackle ring, 2: the body
   const float u = h / 16.f, ox = cx - h * 0.5f, oy = cy - h * 0.5f;
   const int ix = (int)floorf(ox), iy = (int)floorf(oy);
   const float fx = ox - ix, fy = oy - iy;
-  const u32 bg = PanelAt(cv, (int)ox, (int)oy);
-  const u32 ink = WithA(InkOnShown(cv.pixelAt((int)ox, (int)oy)), (int)(255 * Clamp(a, 0.f, 1.f)));
   auto P = [&](float (*q)[2], int n) { for (int i = 0; i < n; i++) { q[i][0] = fx + q[i][0] * u; q[i][1] = fy + q[i][1] * u; } };
   // the shackle (open: swung up to the right, one leg free) - two 1 px rings side by side: 1.5 px, as designed
   const float scx = closed ? 8.f : 11.5f, scy = closed ? 5.4f : 4.6f;
   for (int pass = 0; pass < 2; pass++) {
+    if (part != pass) continue;
     const float sr = 3.5f - pass * 0.5f;
     float sh[16][2]; int ns = 0;
     sh[ns][0] = scx - sr; sh[ns][1] = closed ? 7.6f : scy; ns++;
@@ -6504,6 +6563,7 @@ static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float 
     sh[ns][0] = scx + sr; sh[ns][1] = 7.6f; ns++;
     P(sh, ns); IconPath(cv, ix, iy, sh, ns, false, ink);
   }
+  if (part != 2) return;
   float bd[24][2]; int nb = 0;   // the body: solid, the keyhole cut out of it
   FlatRRect(bd, nb, 2.5f, 7.f, 13.5f, 15.2f, 1.6f);
   P(bd, nb); IconFill(cv, ix, iy, bd, nb, ink);
@@ -6513,8 +6573,36 @@ static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float 
   float sl[4][2] = {{7.55f, 10.6f}, {8.45f, 10.6f}, {8.45f, 13.f}, {7.55f, 13.f}};
   P(sl, 4); IconFill(cv, ix, iy, sl, 4, bg);
 }
+static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float a) {   // centred on cx, cy; h logical px tall
+  const float ox = cx - h * 0.5f, oy = cy - h * 0.5f;
+  const u32 ink = WithA(InkOnShown(cv.pixelAt((int)ox, (int)oy)), (int)(255 * Clamp(a, 0.f, 1.f)));
+  // (each shackle ring and the body kept apart and laid on in turn, as drawn: where the rings overlap the faded lock is darker)
+  for (int part = 0; part < 3; part++)
+    CachedIcon(cv, IconKey(2, closed, (u32)lroundf(h * 16.f), (u32)part), ox, oy, h, h, ink,
+               [&] { LockPicRaw(cv, cx, cy, h, closed, 0xFFFFFFFF, 0, part); });
+}
 // a die in r: its face, or rolling (about 0.4 s from d.t: a dip, a tumble through faces, a small bounce on the new face).
 // Returns true while it moves (draw the next frame soon).
+static void DiePicRaw(Canvas& cv, float x, float y, float sz, int face) {   // solid, the pips cut out of it
+  const float u = sz / 16.f;
+  const int ix = (int)floorf(x), iy = (int)floorf(y);
+  const float fx = x - ix, fy = y - iy;
+  float bd[24][2]; int nb = 0;
+  FlatRRect(bd, nb, 1.2f, 1.2f, 14.8f, 14.8f, 2.8f);
+  for (int i = 0; i < nb; i++) { bd[i][0] = fx + bd[i][0] * u; bd[i][1] = fy + bd[i][1] * u; }
+  IconFill(cv, ix, iy, bd, nb, 0xFFFFFFFF);
+  static const float L = 4.6f, M = 8.f, H = 11.4f;
+  static const float pips[6][6][2] = {{{M, M}}, {{L, L}, {H, H}}, {{L, L}, {M, M}, {H, H}}, {{L, L}, {H, L}, {L, H}, {H, H}},
+                                      {{L, L}, {H, L}, {M, M}, {L, H}, {H, H}}, {{L, L}, {H, L}, {L, M}, {H, M}, {L, H}, {H, H}}};
+  for (int k = 0; k < face; k++) {
+    float c[12][2];
+    for (int i = 0; i < 12; i++) {
+      float ang = i * 6.2831853f / 12;
+      c[i][0] = fx + (pips[face - 1][k][0] + cosf(ang) * 1.45f) * u; c[i][1] = fy + (pips[face - 1][k][1] + sinf(ang) * 1.45f) * u;
+    }
+    IconFill(cv, ix, iy, c, 12, 0);
+  }
+}
 static bool DiePic(Canvas& cv, Rect r, int px, bool bar, DieRoll& d, float a, bool hover, u32 col = 0) {   // col: its colour (0: the skin's ink)
   (void)bar;
   const double e = d.t >= 0 ? NowSeconds() - d.t : 1e9;
@@ -6526,28 +6614,11 @@ static bool DiePic(Canvas& cv, Rect r, int px, bool bar, DieRoll& d, float a, bo
     else if (e < 0.30) { face = 1 + ((int)((e - 0.06) / 0.04) + d.from) % 6; lift = sinf((float)((e - 0.06) / 0.24) * kPi) * sz * 0.15f; }
     else sz *= 1.08f;
   } else if (hover) sz *= 1.08f;
-  const float x = r.x + (r.w - sz) * 0.5f, y = r.y + (r.h - sz) * 0.5f - lift, u = sz / 16.f;
-  const u32 bg = PanelAt(cv, r.x, r.y);
+  const float x = r.x + (r.w - sz) * 0.5f, y = r.y + (r.h - sz) * 0.5f - lift;
   const u32 base = col ? col : InkOnShown(cv.pixelAt(r.x, r.y));
   const u32 ink = WithA(base, (int)((base >> 24) * Clamp(a, 0.f, 1.f)));
-  const int ix = (int)floorf(x), iy = (int)floorf(y);
-  const float fx = x - ix, fy = y - iy;
   cv.pushClip(r);
-  float bd[24][2]; int nb = 0;   // solid, the pips cut out of it
-  FlatRRect(bd, nb, 1.2f, 1.2f, 14.8f, 14.8f, 2.8f);
-  for (int i = 0; i < nb; i++) { bd[i][0] = fx + bd[i][0] * u; bd[i][1] = fy + bd[i][1] * u; }
-  IconFill(cv, ix, iy, bd, nb, ink);
-  static const float L = 4.6f, M = 8.f, H = 11.4f;
-  static const float pips[6][6][2] = {{{M, M}}, {{L, L}, {H, H}}, {{L, L}, {M, M}, {H, H}}, {{L, L}, {H, L}, {L, H}, {H, H}},
-                                      {{L, L}, {H, L}, {M, M}, {L, H}, {H, H}}, {{L, L}, {H, L}, {L, M}, {H, M}, {L, H}, {H, H}}};
-  for (int k = 0; k < face; k++) {
-    float c[12][2];
-    for (int i = 0; i < 12; i++) {
-      float ang = i * 6.2831853f / 12;
-      c[i][0] = fx + (pips[face - 1][k][0] + cosf(ang) * 1.45f) * u; c[i][1] = fy + (pips[face - 1][k][1] + sinf(ang) * 1.45f) * u;
-    }
-    IconFill(cv, ix, iy, c, 12, bg);
-  }
+  CachedIcon(cv, IconKey(3, (u32)face, (u32)lroundf(sz * 16.f)), x, y, sz, sz, ink, [&] { DiePicRaw(cv, x, y, sz, face); });
   cv.popClip();
   return moving;
 }

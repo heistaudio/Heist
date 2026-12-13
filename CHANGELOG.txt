@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.20  (13 December 2026)
+
+- Faster drawing again: the padlocks, dice and browser icons are worked out once per size and kept, instead of being drawn
+  point by point every frame (since 11.18 they took about 12 ms of every frame on the Pattern page - the globe and window
+  resizing felt sluggish). They look the same (to within an eighth of a pixel).
+
 11.19  (13 December 2026)
 
 - Pad toolbar: the die takes the colour of the toolbar's other icons (the eraser, Back, the gear) in every skin.
