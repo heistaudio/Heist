@@ -3897,6 +3897,29 @@ static void IconStroke(Canvas& cv, float ax, float ay, float bx, float by, u32 c
       if (n) cv.plot(px_, py, c, n * 255 / 64);
     }
 }
+static void IconFill(Canvas& cv, int x, int y, const float (*pt)[2], int n, u32 c) {   // 11.14: a filled outline, 8 x 8 samples
+  float mnx = 1e9f, mny = 1e9f, mxx = -1e9f, mxy = -1e9f;
+  for (int i = 0; i < n; i++) { mnx = Min(mnx, pt[i][0]); mxx = Max(mxx, pt[i][0]); mny = Min(mny, pt[i][1]); mxy = Max(mxy, pt[i][1]); }
+  auto X = [&](float v) { return (v + x + cv.tx) * cv.sc; };
+  auto Y = [&](float v) { return (v + y + cv.ty) * cv.sc; };
+  int ix0 = Max((int)floorf(X(mnx)), cv.clip.x), ix1 = Min((int)ceilf(X(mxx)), cv.clip.r());
+  int iy0 = Max((int)floorf(Y(mny)), cv.clip.y), iy1 = Min((int)ceilf(Y(mxy)), cv.clip.b());
+  for (int py = iy0; py < iy1; py++)
+    for (int px_ = ix0; px_ < ix1; px_++) {
+      int k = 0;
+      for (int sy = 0; sy < 8; sy++)
+        for (int sx = 0; sx < 8; sx++) {
+          float qx = px_ + (sx + 0.5f) / 8.f, qy = py + (sy + 0.5f) / 8.f;
+          bool in = false;
+          for (int i = 0, j = n - 1; i < n; j = i++) {
+            float ax = X(pt[i][0]), ay = Y(pt[i][1]), bx = X(pt[j][0]), by = Y(pt[j][1]);
+            if ((ay > qy) != (by > qy) && qx < (bx - ax) * (qy - ay) / (by - ay) + ax) in = !in;
+          }
+          k += in;
+        }
+      if (k) cv.plot(px_, py, c, k * 255 / 64);
+    }
+}
 static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
   auto hl = [&](int x0, int x1, int yy) { cv.fill(Rect(x + x0, y + yy, x1 - x0 + 1, 1), c); };
   auto vl = [&](int xx, int y0, int y1) { cv.fill(Rect(x + xx, y + y0, 1, y1 - y0 + 1), c); };
@@ -3906,6 +3929,7 @@ static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
     // 11.14 (as designed, measured on Windows at 100 %): the folder, drive, home and desktop outlines - 1 px strokes, the
     // upright ones centred on a pixel edge (two half-grey columns, a lighter line), the level ones on a pixel row
     case 0:   // folder: a tab, then a body that narrows a little towards the bottom
+    case 6:   // (11.14: a Library pack - a folder, like the rest)
       R(2.5f, 1, 3.5f, 5); R(3.f, 1, 6.8f, 2); S(6.3f, 1.5f, 6.9f, 3.3f);
       R(7.f, 3, 18.f, 4); R(17.5f, 3, 18.5f, 5);
       R(1.5f, 5, 19.5f, 6);
@@ -3931,20 +3955,18 @@ static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
       R(7.5f, 14, 8.5f, 16); R(12.5f, 14, 13.5f, 16);
       R(3.5f, 16, 17.5f, 18);
       break;
-    case 6:   // 9.17 Library (11.14: books on a shelf - its own look, apart from the folders and Favourites)
-      R(2.5f, 3, 3.5f, 16); R(6.5f, 3, 7.5f, 16); R(2.5f, 3, 7.5f, 4); R(2.5f, 7, 7.5f, 8);
-      R(7.5f, 1, 8.5f, 16); R(11.5f, 1, 12.5f, 16); R(7.5f, 1, 12.5f, 2); R(7.5f, 5, 12.5f, 6);
-      S(13.f, 15.5f, 16.2f, 3.4f); S(16.2f, 3.4f, 19.6f, 4.3f);
-      S(19.6f, 4.3f, 16.6f, 15.5f);
-      R(1.5f, 16, 20.5f, 17);
+    case 12: {   // 11.14 the Library's All sounds: a waveform
+      static const float hh[9] = {3, 7, 11, 15, 9, 13, 5, 8, 3};
+      for (int i = 0; i < 9; i++) R(3.f + i * 2, 9.f - hh[i] * 0.5f, 4.f + i * 2, 9.f + hh[i] * 0.5f);
       break;
-    case 11: {   // 11.14 Favourite sounds: a star
+    }
+    case 11: {   // 11.14 Favourite sounds: a filled star, centred in the folders' box (16 x 15 px, centre 10.5 / 9)
       float pt[10][2];
       for (int i = 0; i < 10; i++) {
-        float a = i * 3.14159265f / 5, rr = (i & 1) ? 3.6f : 8.4f;
-        pt[i][0] = x + 10.5f + sinf(a) * rr; pt[i][1] = y + 9.4f - cosf(a) * rr;
+        float a = i * 3.14159265f / 5, rr = (i & 1) ? 3.4f : 8.4f;
+        pt[i][0] = 10.5f + sinf(a) * rr; pt[i][1] = 9.8f - cosf(a) * rr;
       }
-      for (int i = 0; i < 10; i++) IconStroke(cv, pt[i][0], pt[i][1], pt[(i + 1) % 10][0], pt[(i + 1) % 10][1], c);
+      IconFill(cv, x, y, pt, 10, c);
       break;
     }
     case 7:   // a plus
@@ -5542,7 +5564,7 @@ void App::drawBrowserMain() {
   libNames.push(Str("All sounds"));
   for (int r = 0; r < LB.roots.n; r++) { libPaths.push(LibViewPath(r)); libNames.push(Str(PathFileName(LB.roots[r].c()))); }
   items[ni++] = {"Library", kLibAll, -1, 7, 4};
-  for (int k = 0; k < libPaths.n && ni < 120; k++) items[ni++] = {libNames[k].c(), libPaths[k].c(), 6, 0, 4};
+  for (int k = 0; k < libPaths.n && ni < 120; k++) items[ni++] = {libNames[k].c(), libPaths[k].c(), k == 0 ? 12 : 6, 0, 4};   // (11.14: All sounds, then the packs)
   if (ni < 121) items[ni++] = {"Add this folder", "", 7, 8, 4};
   // 9.28: saved searches and shortlists
   for (int k = 0; k < settings.savedSearches.n; k++) {
@@ -5651,7 +5673,7 @@ void App::drawBrowserMain() {
     if (h && items[i].kind == 6) hint = Str::fmt("Shortlist \"%s\" - click to show it. Right-click: rename, colour, export, remove", items[i].name).c();
     if (h && items[i].kind == 3) { info = items[i].path; hint = "Right-click for options"; }
     else if (h && items[i].icon >= 0 && items[i].path && *items[i].path && items[i].header != 8 && !IsLibPath(items[i].path)) info = items[i].path;
-    bool libItem = section == 7 && items[i].icon == 6;
+    bool libItem = section == 7 && (items[i].icon == 6 || items[i].icon == 12);
     if (h && items[i].header == 7) {
       hint = Str::fmt("Library: %d sounds, %d pack%s", LB.items.n, LB.roots.n, LB.roots.n == 1 ? "" : "s").c();
       if (LB.listening() && LB.listenTotal() > 0) info = Str::fmt("Listening to the sounds: %d of %d", LB.listenDone(), LB.listenTotal());
@@ -5697,7 +5719,7 @@ void App::drawBrowserMain() {
         static const char* ra[1] = {"Rescan every pack"};
         libMenuRoot = -1;
         ui.openMenu(HashId("br.libroot"), in.mx, in.my, ra, 1);
-      } else if (items[i].header == 0 && items[i].icon != 6 && items[i].icon != 11 && *items[i].path) folderMenu(items[i].path, in.mx, in.my);
+      } else if (items[i].header == 0 && items[i].icon != 6 && items[i].icon != 11 && items[i].icon != 12 && *items[i].path) folderMenu(items[i].path, in.mx, in.my);
     }
   }
   cv.popClip();
