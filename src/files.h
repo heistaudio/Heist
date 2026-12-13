@@ -85,6 +85,8 @@ struct Settings {
   bool activeSensing = false;      // MIDI out: active sensing every 300 ms
   bool restoreOutputs = true;      // presets set the output selectors
   bool hidePtr = true;             // 9.50: a knob being dragged hides the pointer (it moves on past the screen's edge)
+  int browserText = 0;             // 11.27: the browser's text size - 0 Normal, 1 Large, 2 Larger
+  bool showTips = true;            // 11.27: tooltips on (off: only the value tip while a knob / slider is turned)
   bool keyControls = true;         // 9.87 (as designed): Respond to keyboard controls - Heist's own shortcut keys
   bool extKeys = false;           // 10.37 (as designed): Respond to extended keyboard controls - Space plays, Return plays the pad
   bool yVelPads = false;           // 9.87 (as designed): Use Y-axis pad velocity mode - a pad click's height sets its velocity

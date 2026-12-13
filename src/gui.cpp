@@ -1602,6 +1602,8 @@ void Ui::end() {
 }
 
 void Ui::openMenu(u32 owner, int x, int y, const char* const* items, int n, int tag) {
+  struct SiBack { Canvas* c; int si; ~SiBack() { if (c) c->si = si; } } siBack{cv, cv ? cv->si : 0};   // 11.27: measured in the UI's own text
+  if (cv && cv->siUi >= 0) cv->si = cv->siUi;
   menu.open = true;
   menu.owner = owner;
   menu.tag = tag;

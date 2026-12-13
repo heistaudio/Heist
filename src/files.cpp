@@ -595,6 +595,8 @@ void Settings::load() {
         else if (!strcmp(k, "sensing")) activeSensing = iv != 0;
         else if (!strcmp(k, "restoreouts")) restoreOutputs = iv != 0;
         else if (!strcmp(k, "hideptr")) hidePtr = iv != 0;
+        else if (!strcmp(k, "tips")) showTips = iv != 0;
+        else if (!strcmp(k, "brtext")) browserText = iv < 0 ? 0 : iv > 2 ? 2 : iv;
         else if (!strcmp(k, "keyctl")) keyControls = iv != 0;
         else if (!strcmp(k, "extkeys")) extKeys = iv != 0;
         else if (!strcmp(k, "yvel")) yVelPads = iv != 0;
@@ -713,6 +715,7 @@ void Settings::save() {
   s += Str::fmt("pref lockmaps %d\npref slclassify %d\n", lockMaps ? 1 : 0, slClassify ? 1 : 0).c();
   s += Str::fmt("pref uipct %d\npref defpreset %s\n", uiPct, defaultPreset.c()).c();
   s += Str::fmt("pref hideptr %d\npref keyctl %d\npref extkeys %d\npref yvel %d\n", hidePtr ? 1 : 0, keyControls ? 1 : 0, extKeys ? 1 : 0, yVelPads ? 1 : 0).c();
+  s += Str::fmt("pref tips %d\npref brtext %d\n", showTips ? 1 : 0, browserText).c();
   s += Str::fmt("pref sampler3 %d %d %d %d %.3f %d %.3f %.3f %d %d %d %.3f\npref slbeats %d\n", smpSource, smpChan, smpTrig, smpAssign, smpGain,
                 smpMonitor ? 1 : 0, smpStart, smpStop, smpLenSecs ? 1 : 0, smpBars, smpBeats, smpSecs, slBeats ? 1 : 0).c();
   s += Str::fmt("pref export3 %d %d %d %d %.3f %d %d\n", exSource, exFiles, exSingle, exNorm, exTail, exLoop ? 1 : 0, exCrop ? 1 : 0).c();

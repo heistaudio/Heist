@@ -2208,7 +2208,7 @@ bool App::frame() {
   }
   // (10.0, as designed: a click on the control keeps its tip showing - it went while the button was down and faded
   //   back in after, which flickered)
-  if (tipOn && (tipNow || tipHeld || (!in.down[0] && !in.down[1]))) {
+  if (tipOn && (tipNow || tipSoon || ((tipHeld || (!in.down[0] && !in.down[1])) && settings.showTips))) {   // (11.27: tips off - only a value being turned)
     Str shortTip = hint.whole ? Str(hint.c()) : TipShort(hint.c());
     const char* tipText = shortTip.c();
     // classic: a box with a 1 px edge, centred under its control (or the mouse); text 5 px in
@@ -5516,7 +5516,21 @@ void App::drawBrowserMain() {
   // 9.39: the info line under the list is gone (the path is on the files menu: Copy path / Show path)
   const int AH = advOpen ? kAdvH : 0;   // 9.73: the Advanced search rows push everything under the search bar down
   const int P_Y = 87, P_B = gSplitY - 2, TOOL_Y = 89, PATH_Y = 111 + AH, TREE_Y = 135 + AH, LT_Y = 135 + AH, PV_Y = 157 + AH,
-            HEAD_Y2 = 179 + AH, ROWS_Y = 200 + AH, ROWS_B = B_ROWS_B, RH = 25;
+            HEAD_Y2 = 179 + AH, ROWS_Y = 200 + AH, ROWS_B = B_ROWS_B;
+  // 11.27: the browser's text size (Preferences): its sidebar's and file list's rows in the text of a bigger UI size (+2 / +4
+  //   steps), the rows taller to fit
+  const int brT = Clamp(settings.browserText, 0, 2);
+  struct SiKeep { Canvas& c; int si; ~SiKeep() { c.si = si; c.siUi = -1; } } siKeep{cv, cv.si};   // (any early return: the UI's own text back)
+  const int siBase = cv.si;
+  // (only the tree's and list's rows) the text set nearest 1.2 / 1.35 x the UI's own - so it keeps to UI scaling; Larger a
+  //   step above Large where there is one; the rows as much taller as the text (none at the top size, where it can't grow)
+  auto nearest = [&](float want) { int b = siBase; for (int k = 0; k < UI_SCALES; k++) if (fabsf(kUiScales[k] - want) < fabsf(kUiScales[b] - want)) b = k; return b; };
+  const int siL = nearest(kUiScales[siBase] * 1.2f);
+  int siXL = nearest(kUiScales[siBase] * 1.35f);
+  if (siXL <= siL && siL + 1 < UI_SCALES) siXL = siL + 1;
+  const int siBig = brT == 1 ? siL : brT == 2 ? siXL : siBase;
+  const int RH = (int)lroundf(25.f * kUiScales[siBig] / kUiScales[siBase]);
+  if (siBig != siBase) cv.siUi = siBase;
   Str info, infoNum;   // the info line: filled by the tree and the list as the mouse goes over them
   const int d = gTreeD;   // the tree's width - 115: everything in the file column moves by it
   const int w2 = LW - 300;  // 9.15: the column narrower / wider than the classic default (lists and bars follow, buttons get cut)
@@ -5755,7 +5769,9 @@ void App::drawBrowserMain() {
   treeDropIdx = -1;
   Rect tree(LX, TREE_Y, Max(0, 115 + d), Max(0, ROWS_B - TREE_Y));
   int treeContent = 0;
+  cv.si = siBig;   // (11.27: the names measured in the rows' own text)
   for (int i = 0; i < ni; i++) treeContent = Max(treeContent, (items[i].icon < 0 ? 23 : 44) + (int)cv.textWidth(FONT_NORMAL, items[i].name) + 4);
+  cv.si = siBase;
   cv.pushClip(tree);
   bool treeClick = false;   // acted on after the loop: opening a folder rebuilds the places the items point into
   Rect nameRow;
@@ -5783,6 +5799,7 @@ void App::drawBrowserMain() {
   for (int i = 0; i < ni; i++) {
     if (items[i].icon < 0) section = items[i].header;
     else if (treeShut[section & 7]) continue;   // a closed section hides its places
+    cv.si = siBig;
     int ty = TREE_Y + row++ * RH - treeScrollY;   // 9.28: the sidebar scrolls (wheel) when its sections don't fit
     if (items[i].kind == 98) {   // 10.14 (as designed): the new entry's name field, drawn over the row (after the tree)
       if (ty >= TREE_Y && ty + RH <= ROWS_B) { nameRow = Rect(LX + 19 - treeScrollX, ty - 1, 232, 27); haveNameRow = true; }
@@ -5879,6 +5896,7 @@ void App::drawBrowserMain() {
       } else if (items[i].header == 0 && items[i].icon != 6 && items[i].icon != 11 && items[i].icon != 12 && *items[i].path) folderMenu(items[i].path, in.mx, in.my);
     }
   }
+  cv.si = siBase;   // (back to the UI's own text)
   cv.popClip();
   {
     int contentH = row * RH, maxY = Max(0, contentH - tree.h);
@@ -6137,6 +6155,7 @@ void App::drawBrowserMain() {
   for (int k = first; k < vis.n && k < first + visible + 2; k++) {
     int i = vis[k];
     const DirEntry& en = entries[i];
+    cv.si = siBig;
     Rect row(124 + d, ROWS_Y + (k - first) * RH - subPx, 171 - d + w2, RH);
     bool h = ui.mouseIn(row.intersect(list)) && drag == DRAG_NONE;   // 9.19: rows cut off below the list don't take clicks
     bool marked = isSel(i);
@@ -6255,6 +6274,7 @@ void App::drawBrowserMain() {
       }
     }
   }
+  cv.si = siBase;   // (back to the UI's own text)
   cv.popClip();
   if (headPx.n == headR.w * headR.h)   // 10.82 (see headPx)
     for (int y = headR.y, k = 0; y < headR.b(); y++) for (int x = headR.x; x < headR.r(); x++) cv.px[y * cv.w + x] = headPx[k++];
@@ -9150,8 +9170,9 @@ void App::prefsTake() {
   k.rightClickMenu = settings.rightClickMenu; k.swapAddDelete = settings.swapAddDelete; k.forceFallThrough = settings.forceFallThrough;
   k.autoCC = settings.autoCC; k.quantizeLoops = settings.quantizeLoops; k.auxPreDefault = settings.auxPreDefault;
   k.resetLayerOnLoad = settings.resetLayerOnLoad; k.activeSensing = settings.activeSensing; k.restoreOutputs = settings.restoreOutputs;
-  k.hidePtr = settings.hidePtr; k.keyControls = settings.keyControls; k.extKeys = settings.extKeys; k.yVelPads = settings.yVelPads;
+  k.hidePtr = settings.hidePtr; k.keyControls = settings.keyControls; k.extKeys = settings.extKeys; k.yVelPads = settings.yVelPads; k.showTips = settings.showTips;
   k.midiOctave = settings.midiOctave; k.undoStages = settings.undoStages; k.shading = settings.shading; k.uiPct = settings.uiPct;
+  k.browserText = settings.browserText;
   k.theme = settings.theme; k.modRemove = settings.modRemove; k.metronome = settings.metronome; k.docsPath = settings.docsPath;
 }
 void App::prefsPutBack() {   // Cancel: everything as it was when the panel opened
@@ -9159,7 +9180,8 @@ void App::prefsPutBack() {   // Cancel: everything as it was when the panel open
   settings.rightClickMenu = k.rightClickMenu; settings.swapAddDelete = k.swapAddDelete; settings.forceFallThrough = k.forceFallThrough;
   settings.autoCC = k.autoCC; settings.quantizeLoops = k.quantizeLoops; settings.auxPreDefault = k.auxPreDefault;
   settings.resetLayerOnLoad = k.resetLayerOnLoad; settings.activeSensing = k.activeSensing; settings.restoreOutputs = k.restoreOutputs;
-  settings.hidePtr = k.hidePtr; settings.keyControls = k.keyControls; settings.extKeys = k.extKeys; settings.yVelPads = k.yVelPads;
+  settings.hidePtr = k.hidePtr; settings.keyControls = k.keyControls; settings.extKeys = k.extKeys; settings.yVelPads = k.yVelPads; settings.showTips = k.showTips;
+  settings.browserText = k.browserText;
   settings.midiOctave = k.midiOctave; settings.shading = k.shading; settings.modRemove = k.modRemove; settings.metronome = k.metronome;
   if (settings.undoStages != k.undoStages) {
     settings.undoStages = k.undoStages;
@@ -9205,11 +9227,12 @@ void App::drawPrefs() {
       {"Respond to extended keyboard controls", &settings.extKeys},            // 10.37 (as designed): Space, Return, Delete too
       {"Use Y-axis pad velocity mode", &settings.yVelPads},                    // on: the click's height in a pad sets the velocity
       {"Hide the pointer while dragging knobs", &settings.hidePtr},
+      {"Show tooltips", &settings.showTips},                                  // 11.27: off - no tips (a knob / slider being turned still shows its value)
   };
   const int nRows = (int)(sizeof rows / sizeof rows[0]);
   const int Y = 10 + 24 * (nRows - 1) + 44;   // the menus' first row (the design's: 294 with its 11 boxes)
   const int px = W / 2 - 251;
-  const int panelH = Y + 248;
+  const int panelH = Y + 272;   // (11.27: + Browser text size)
   // 9.88 (measured): the window darkens at once and the panel slides down from above its top edge,
   //   quickly at first and settling (about 0.4 s); closed, it slides back up faster and faster (0.23 s), then the
   //   darkening goes at once. The panel takes no input while it moves.
@@ -9314,6 +9337,13 @@ void App::drawPrefs() {
     }
     ry += 24;
   }
+  {   // 11.27: the browser's text size (its sidebar and file list - the rows grow with it)
+    label(ry, "Browser text size");
+    static const char* const bt[3] = {"Normal", "Large", "Larger"};
+    int r = dropdown(HashId("pf.brtext"), Rect(cx, ry, dw, 20), bt[Clamp(settings.browserText, 0, 2)], bt, 3);
+    if (r >= 0 && r != settings.browserText) { settings.browserText = r; ch = true; firstFrame = true; }
+    ry += 24;
+  }
   {
     label(ry, "UI style");
     int r = dropdown(HashId("pf.style"), Rect(cx, ry, dw, 20), kThemeNames[Clamp(settings.theme, 0, THEME_COUNT - 1)], kThemeNames, THEME_COUNT);
@@ -9328,7 +9358,7 @@ void App::drawPrefs() {
     ry += 24;
   }
   // Documents path: the path, Browse, Reset
-  const int dy = Y + 178;
+  const int dy = Y + 202;
   cv.textBox(FONT_NORMAL, Rect(px + 10, dy, 92, 20), "Documents path", ink);   // (10.60: 3 px further left - the sharper text is a pixel wider)
   Str docs = HeistFolder("", false);
   Rect pr(px + 102, dy, 282, 20);
@@ -9352,8 +9382,8 @@ void App::drawPrefs() {
     ch = true;
   }
   if (ch) { settings.save(); p->prefsFrom(settings); }
-  bool cancel = btn(HashId("pf.cancel"), Rect(px + 337, Y + 213, 75, 24), "Cancel", false, true, nullptr, FONT_NORMAL);
-  bool done = btn(HashId("pf.close"), Rect(px + 417, Y + 213, 75, 24), "Finished", false, true, nullptr, FONT_NORMAL);
+  bool cancel = btn(HashId("pf.cancel"), Rect(px + 337, Y + 237, 75, 24), "Cancel", false, true, nullptr, FONT_NORMAL);
+  bool done = btn(HashId("pf.close"), Rect(px + 417, Y + 237, 75, 24), "Finished", false, true, nullptr, FONT_NORMAL);
   for (int k = 0; k < in.nkeys; k++)   // 10.37 (measured): Return or Space finish; Esc does nothing here
     if (in.keys[k] == KEY_ENTER || in.keys[k] == KEY_SPACE) done = true;
   if (scaleAskFrom < 0) in.nkeys = 0;

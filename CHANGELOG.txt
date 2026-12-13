@@ -1,6 +1,13 @@
 Heist - changelog
 =================
 
+11.27  (13 December 2026)
+
+- Preferences > Show tooltips: untick it to hide the help tips that explain each control. The value of a knob or slider
+  still shows while you turn it.
+- Preferences > Browser text size: Normal, Large or Larger - bigger text and taller rows in the browser's sidebar and file
+  list. It keeps to UI scaling (Larger is about a third bigger at every UI size); the rest of Heist is unchanged.
+
 11.26  (13 December 2026)
 
 - HEIST Dark is the skin a new install starts with (it was Midnight). A skin you picked yourself is kept.

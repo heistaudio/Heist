@@ -677,8 +677,8 @@ struct App {
   // 9.87 (as designed): Preferences: Cancel puts back what the panel had when it opened; UI scaling asks to keep it
   struct PrefsKeep {
     bool rightClickMenu, swapAddDelete, forceFallThrough, autoCC, quantizeLoops, auxPreDefault, resetLayerOnLoad, activeSensing,
-        restoreOutputs, hidePtr, keyControls, extKeys, yVelPads;
-    int midiOctave, undoStages, shading, uiPct, theme, modRemove;
+        restoreOutputs, hidePtr, keyControls, extKeys, yVelPads, showTips;
+    int midiOctave, undoStages, shading, uiPct, theme, modRemove, browserText;
     Str metronome, docsPath;
   } prefsKeep;
   int prefsKeptAt = -1;              // the panelSerial it was taken at

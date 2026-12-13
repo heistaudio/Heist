@@ -96,6 +96,7 @@ struct Canvas {
   int lw = 0, lh = 0;  // logical size
   float sc = 1.f;      // physical pixels per logical pixel
   int si = 0;          // which font set (kUiScales index; 0 = 100 %)
+  int siUi = -1;       // 11.27: while a part draws in a bigger text set (the browser's rows), the UI's own (menus measure in it)
   inline int P(float v) const { return (int)floorf(v * sc + 0.5f); }
   int tx = 0;          // 9.15: logical x translation (a panel drawn somewhere else: the main panel beside a narrower browser)
   int ty = 0;          // 9.18: logical y translation (the pad editor below a taller pattern area)
