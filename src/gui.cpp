@@ -254,8 +254,57 @@ void Canvas::popClip() {
   else clip = Rect(0, 0, w, h);
 }
 
-void Canvas::fill(Rect r, u32 c) {
-  r = toPhys(r).intersect(clip);
+// 11.21: at a UI size between whole multiples (110 / 120 / 125 / 135 %...) the shapes' edges and thin lines are put on
+// whole device pixels - drawn where they fell, a 1 px line became a 1.25 px smear over two pixels and edges went soft. At
+// 100 / 200 / 300 % nothing moves (they land on whole pixels already).
+static inline bool SnapOn(float sc) { return fabsf(sc - roundf(sc)) > 1e-3f; }
+static inline float SnapW(float t) { return Max(1.f, roundf(t)); }                                       // a stroke: whole pixels
+static inline float SnapC(float v, float w) { return ((int)roundf(w) & 1) ? floorf(v) + 0.5f : roundf(v); }   // its centre line
+void Canvas::fill(Rect r, u32 c) { fillPhys(toPhys(r), c); }
+void Canvas::hair(Rect r, u32 c, bool atStart) {
+  if (!SnapOn(sc) || (r.w != 1 && r.h != 1)) { fill(r, c); return; }
+  Rect q = toPhys(r);
+  const int t = Max(1, (int)floorf(sc + 0.25f));   // (150 %: 1 px, as light as the grid at 100 %)
+  if (r.w == 1) { if (!atStart) q.x = q.r() - t; q.w = t; }   // (at its end: right beside what comes after it; atStart: beside what is before it)
+  if (r.h == 1) { if (!atStart) q.y = q.b() - t; q.h = t; }
+  fillPhys(q, c);
+}
+void Canvas::pixmap(int lx, int ly, int pw, int ph, const char* px, u32 c) {
+  if (!SnapOn(sc)) {   // whole sizes: each of its pixels a block, as ever
+    for (int j = 0; j < ph; j++)
+      for (int i = 0; i < pw; i++) {
+        int v = px[j * pw + i] - '0';
+        if (v > 0) fill(Rect(lx + i, ly + j, 1, 1), WithA(c, (u8)(v * 255 / 9)));
+      }
+    return;
+  }
+  // between sizes: each device pixel takes the part of each little pixel it covers (no pixel doubled, none dropped)
+  const float ox = (lx + tx) * sc, oy = (ly + ty) * sc;
+  const int X0 = (int)floorf(ox), Y0 = (int)floorf(oy), X1 = (int)ceilf(ox + pw * sc), Y1 = (int)ceilf(oy + ph * sc);
+  const u32 m = StyleMap(c);
+  const float ca = (c >> 24) / 255.f;
+  for (int Y = Max(Y0, clip.y); Y < Min(Y1, clip.b()); Y++) {
+    const int j0 = Max(0, (int)floorf((Y - oy) / sc)), j1 = Min(ph - 1, (int)floorf((Y + 1 - oy) / sc));
+    for (int X = Max(X0, clip.x); X < Min(X1, clip.r()); X++) {
+      const int i0 = Max(0, (int)floorf((X - ox) / sc)), i1 = Min(pw - 1, (int)floorf((X + 1 - ox) / sc));
+      float a = 0;
+      for (int j = j0; j <= j1; j++) {
+        const float wy = Min((float)Y + 1, oy + (j + 1) * sc) - Max((float)Y, oy + j * sc);
+        if (wy <= 0) continue;
+        for (int i = i0; i <= i1; i++) {
+          const int v = px[j * pw + i] - '0';
+          if (v <= 0) continue;
+          const float wx = Min((float)X + 1, ox + (i + 1) * sc) - Max((float)X, ox + i * sc);
+          if (wx > 0) a += wx * wy * v / 9.f;
+        }
+      }
+      const int cov = (int)(Min(a, 1.f) * ca * 255.f + 0.5f);
+      if (cov > 0) plotRaw(X, Y, m | 0xFF000000u, cov);
+    }
+  }
+}
+void Canvas::fillPhys(Rect r, u32 c) {
+  r = r.intersect(clip);
   if (r.w <= 0 || r.h <= 0) return;
   int a = c >> 24;
   if (a >= 255) {
@@ -308,6 +357,7 @@ void Canvas::rrect(float x, float y, float rw, float rh, float rad, u32 c) {
   x += tx; y += ty;
   if (rw <= 0 || rh <= 0) return;
   x *= sc; y *= sc; rw *= sc; rh *= sc; rad *= sc;
+  if (SnapOn(sc)) { float x1 = roundf(x + rw), y1 = roundf(y + rh); x = roundf(x); y = roundf(y); rw = Max(1.f, x1 - x); rh = Max(1.f, y1 - y); }
   rad = Min(rad, Min(rw, rh) * 0.5f);
   float cx = x + rw * 0.5f, cy = y + rh * 0.5f, hx = rw * 0.5f, hy = rh * 0.5f;
   Rect b((int)floorf(x), (int)floorf(y), (int)ceilf(x + rw) - (int)floorf(x), (int)ceilf(y + rh) - (int)floorf(y));
@@ -336,6 +386,7 @@ void Canvas::rrect(float x, float y, float rw, float rh, float rad, u32 c) {
 void Canvas::rrectStroke(float x, float y, float rw, float rh, float rad, float t, u32 c) {
   x += tx; y += ty;
   x *= sc; y *= sc; rw *= sc; rh *= sc; rad *= sc; t *= sc;
+  if (SnapOn(sc)) { t = SnapW(t); float x1 = SnapC(x + rw, t), y1 = SnapC(y + rh, t); x = SnapC(x, t); y = SnapC(y, t); rw = x1 - x; rh = y1 - y; }
   rad = Min(rad, Min(rw, rh) * 0.5f);
   float cx = x + rw * 0.5f, cy = y + rh * 0.5f, hx = rw * 0.5f, hy = rh * 0.5f;
   Rect b((int)floorf(x - t), (int)floorf(y - t), (int)(rw + 2 * t) + 2, (int)(rh + 2 * t) + 2);
@@ -375,6 +426,11 @@ void Canvas::rrectStroke(float x, float y, float rw, float rh, float rad, float 
 void Canvas::line(float x0, float y0, float x1, float y1, float t, u32 c) {
   x0 += tx; x1 += tx; y0 += ty; y1 += ty;
   x0 *= sc; y0 *= sc; x1 *= sc; y1 *= sc; t *= sc;
+  if (SnapOn(sc) && (fabsf(x1 - x0) < 1e-3f || fabsf(y1 - y0) < 1e-3f)) {   // level and upright lines: whole pixels
+    t = SnapW(t);
+    if (fabsf(x1 - x0) < 1e-3f) { x0 = x1 = SnapC(x0, t); y0 = roundf(y0); y1 = roundf(y1); }
+    else { y0 = y1 = SnapC(y0, t); x0 = roundf(x0); x1 = roundf(x1); }
+  }
   float r = t * 0.5f;
   Rect b((int)floorf(Min(x0, x1) - r - 1), (int)floorf(Min(y0, y1) - r - 1), 0, 0);
   b.w = (int)ceilf(Max(x0, x1) + r + 1) - b.x;
@@ -394,6 +450,7 @@ void Canvas::line(float x0, float y0, float x1, float y1, float t, u32 c) {
 void Canvas::circle(float cx, float cy, float r, u32 c) {
   cx += tx; cy += ty;
   cx *= sc; cy *= sc; r *= sc;
+  if (SnapOn(sc) && r < 8.f) { float d = Max(1.f, roundf(2 * r)); r = d * 0.5f; cx = SnapC(cx, d); cy = SnapC(cy, d); }   // (a dot: round on the grid)
   Rect b((int)floorf(cx - r - 1), (int)floorf(cy - r - 1), (int)(2 * r) + 3, (int)(2 * r) + 3);
   b = b.intersect(clip);
   float in2 = r > 1 ? (r - 1) * (r - 1) : 0, out2 = (r + 1) * (r + 1);

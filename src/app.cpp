@@ -1041,6 +1041,18 @@ bool App::iconBtn(u32 id, Rect r, int icon, bool on, bool enabled, const char* w
 }
 
 static bool gDdRun = false;   // 9.75: the next drop-down shows its whole text, running under the arrow (the effects', as designed)
+// 11.21: the classic's little pictures built pixel by pixel (the dropdowns' arrow, the + and -) are its 100 % pixels; at any
+// other UI size they're drawn as shapes - stretched rows made a lumpy staircase (the design draws them smooth there)
+static void DdArrow(Canvas& cv, float tx, float ty, u32 c) {
+  if (cv.sc == 1.f) {
+    const int x = (int)tx, y = (int)ty;
+    cv.fill(Rect(x, y, 7, 1), c); cv.fill(Rect(x + 1, y + 1, 5, 1), c); cv.fill(Rect(x + 1, y + 2, 5, 1), c);
+    cv.fill(Rect(x + 2, y + 3, 3, 1), c); cv.fill(Rect(x + 3, y + 4, 1, 2), c);
+  } else cv.tri((float)(int)tx, (float)(int)ty, (float)(int)tx + 7.f, (float)(int)ty, (float)(int)tx + 3.5f, (float)(int)ty + 6.f, c);
+}
+static void PlusMinusBar(Canvas& cv, float x0, float y0, float x1, float y1, u32 c) {   // a 1 px bar of the + / - (x0..x1 or y0..y1, centre)
+  cv.line(x0, y0, x1, y1, 1.f, c);
+}
 int App::dropdown(u32 id, Rect r, const char* label, const char* const* items, int n, bool enabled, const char* why) {
   int remotePick = -1;
   {   // 9.79 (as designed): a learnable drop-down - a layer setting, or one the GUI sets
@@ -1074,9 +1086,7 @@ int App::dropdown(u32 id, Rect r, const char* label, const char* const* items, i
       cv.textBox(ddFont, Rect(r.x + 2, r.y, 400, r.h), label, fg);
       cv.popClip();
     } else cv.textBox(ddFont, Rect(r.x + 2, r.y, r.w - 17, r.h), label, fg);
-    float tx = (float)r.r() - 13, ty = r.y + r.h * 0.5f - 3;
-    cv.fill(Rect((int)tx, (int)ty, 7, 1), fg); cv.fill(Rect((int)tx + 1, (int)ty + 1, 5, 1), fg); cv.fill(Rect((int)tx + 1, (int)ty + 2, 5, 1), fg);
-    cv.fill(Rect((int)tx + 2, (int)ty + 3, 3, 1), fg); cv.fill(Rect((int)tx + 3, (int)ty + 4, 1, 2), fg);
+    DdArrow(cv, (float)r.r() - 13, r.y + r.h * 0.5f - 3, fg);
   } else {
   u32 bg = !enabled ? Dim(Col.raised) : (h ? Col.raisedHi : Col.raised);
   u32 fg = enabled ? Col.text : Dim(Col.textDim);
@@ -4052,14 +4062,13 @@ static void OutlineIconRaw(Canvas& cv, int kind, int x, int y, u32 c) {
       IconPath(cv, x, y, beam, 4, true, c);
       break;
     }
-    case 11: {   // 11.17 Favourite sounds: an outlined heart, centred in the folders' box (16 x 14.5 px, centre 10.5 / 9)
-      float pt[72][2];
-      for (int i = 0; i < 72; i++) {
-        float t = i * 6.2831853f / 72, st = sinf(t);
-        pt[i][0] = 10.5f + 7.6f * st * st * st;
-        pt[i][1] = 7.9f - 0.475f * (13 * cosf(t) - 5 * cosf(2 * t) - 2 * cosf(3 * t) - cosf(4 * t));
+    case 11: {   // 11.21 Favourite sounds: an outlined star, the heart's size (16 x 15 px, centred 10.5 / 9)
+      float pt[10][2];
+      for (int i = 0; i < 10; i++) {
+        float a = i * 3.14159265f / 5, rr = (i & 1) ? 3.3f : 7.89f;
+        pt[i][0] = 10.5f + sinf(a) * rr; pt[i][1] = 9.85f - cosf(a) * rr;
       }
-      IconPath(cv, x, y, pt, 72, true, c);
+      IconPath(cv, x, y, pt, 10, true, c);
       break;
     }
     case 7:   // a plus
@@ -7550,8 +7559,7 @@ void App::drawPadBankIn() {
     cv.popClip();
     float tx = (float)mr.r() - 11, ty = mr.y + 7.f;
     const u32 mta = Col.readGuard ? MixColor(InkOn(Col.infoBg), Col.infoBg, 0.15f) : Col.panel;   // (10.23: the arrow seen on the dark box)
-    cv.fill(Rect((int)tx, (int)ty, 7, 1), mta); cv.fill(Rect((int)tx + 1, (int)ty + 1, 5, 2), mta);
-    cv.fill(Rect((int)tx + 2, (int)ty + 3, 3, 1), mta); cv.fill(Rect((int)tx + 3, (int)ty + 4, 1, 2), mta);
+    DdArrow(cv, tx, ty, mta);
     if (mh) hint = Str::fmt("Pad input mode: %s", modeNames[pm]).c();
     refLearn("Pad Mode", nullptr, MAPTYPE_CONT);   // 9.79: learnable (as designed: "Engine 1" / "Pad Mode", 0 - 1 over the modes)
     learnSpot(mr, Plugin::MAPT_ESET + p->cur * 128 + Plugin::ESET_PADMODE, "Pad Mode");
@@ -8086,13 +8094,18 @@ void App::drawPatternToolbar() {
     if (Col.readGuard) { pc = uh ? Col.accent : InkOn(Col.raised); mc = dh ? Col.accent : InkOn(Col.raised); }   // (10.23: readable on the grey box)
     // + and - as classic draws them (its font's glyphs, pixel for pixel: alphas 0-9)
     static const char* plusPx = "01410" "01910" "56965" "99999" "01910" "01810";
-    for (int j = 0; j < 6; j++)
-      for (int i = 0; i < 5; i++) {
-        int v = plusPx[j * 5 + i] - '0';
-        if (v) cv.fill(Rect(411 + i, y + 2 + j, 1, 1), WithA(pc, (u8)(v * 255 / 9)));
-      }
-    cv.fill(Rect(411, y + 14, 5, 1), WithA(mc, 40));
-    cv.fill(Rect(411, y + 15, 5, 1), mc);                                         // -
+    if (cv.sc == 1.f) {
+      for (int j = 0; j < 6; j++)
+        for (int i = 0; i < 5; i++) {
+          int v = plusPx[j * 5 + i] - '0';
+          if (v) cv.fill(Rect(411 + i, y + 2 + j, 1, 1), WithA(pc, (u8)(v * 255 / 9)));
+        }
+      cv.fill(Rect(411, y + 14, 5, 1), WithA(mc, 40));
+      cv.fill(Rect(411, y + 15, 5, 1), mc);                                         // -
+    } else {   // (11.21: shapes at other sizes - the same + and -, 1 px strokes)
+      PlusMinusBar(cv, 413.5f, y + 2.5f, 413.5f, y + 7.5f, pc); PlusMinusBar(cv, 411.5f, y + 5.f, 415.5f, y + 5.f, pc);
+      PlusMinusBar(cv, 411.5f, y + 15.5f, 415.5f, y + 15.5f, mc);
+    }
   } else {
   cv.rrect(sb, 2, typing ? 0xFFFFFFFF : sh || ui.active == idSteps ? Col.raisedHi : Col.raised);
   if (!typing) cv.textBox(FONT_NORMAL, sb, Str::fmt("%d", len).c(), Col.text, ALIGN_CENTER);
@@ -11647,7 +11660,8 @@ void App::drawGrid() {
     //   cells, their lines and the events there, so those events show grey and the track's end arrow shows over them
     const bool tlVeil = Col.hstyle && !Col.decor;
     cv.pushClip(Rect(SX - 1, Max(y, GRID_Y), SW + 2, Min(y + RH, gb) - Max(y, GRID_Y)));
-    cv.fill(Rect(SX - 1, y, 1, RH), Col.gMajor);
+    const int hg = cv.sc != roundf(cv.sc) ? 1 : 0;   // 11.21: between sizes the cells run under their lines, and the lines are whole pixels
+    cv.hair(Rect(SX - 1, y, 1, RH), Col.gMajor);
     for (int s2 = 0; s2 < L; s2++) {
       int x0 = colX(s2, L), x1 = s2 == L - 1 ? colX(L, L) : colX(s2 + 1, L) - 1;
       if (x1 < SX || x0 > SX + SW) continue;
@@ -11660,14 +11674,14 @@ void App::drawGrid() {
       if (Col.decor == DECOR_BRICKS && Col.decorDark && isSel && !groupEnd && s2 != L - 1) vl = Col.gVLineL;   // (10.21: Bricks Dark - the grooves run through the selected track too)
       if (tcol) cb = MixColor(cb, StyleFixed(tcol, tcol), 0.05f);   // 9.74 (as designed): the colour label, faintly
       if (s2 == playCol) { cb = MixColor(cb, Col.playTint, 0.316f); hl = major ? hl : MixColor(hl, Col.playTint, 0.316f); }
-      cv.fill(Rect(x0, y, x1 - x0, RH - 1), cb);
+      cv.fill(Rect(x0, y, x1 - x0 + hg, RH - 1 + hg), cb);
       if (Col.decor == DECOR_BRICKS) BricksCell(cv, x0, y, x1 - x0, RH - 1, cb);
       if (lastRow) hl = cb;
-      cv.fill(Rect(x0, y + RH - 1, x1 - x0, 1), hl);
-      cv.fill(Rect(x1, y, 1, RH), vl);
+      cv.hair(Rect(x0, y + RH - 1, x1 - x0 + hg, 1), hl);
+      cv.hair(Rect(x1, y, 1, RH), vl);
       if (!groupEnd && s2 != L - 1 && !major && !lastRow)   // where the lines cross (10.21, Bricks: a groove crossing - Bricks Dark plain, Bricks a lighter dot)
-        cv.fill(Rect(x1, y + RH - 1, 1, 1), Col.decor == DECOR_BRICKS ? (Col.decorDark ? hl : MixColor(hl, cb, 0.5f)) : MixColor(hl, 0xFF000000, 0.075f));
-      if (s2 >= tl && !tlVeil) cv.fill(Rect(x0, y, x1 - x0, RH - 1), WithA(0xFF000000, Col.decor == DECOR_BRICKS ? 0x70 : 0x30));   // past the track's own length (10.47, Bricks: deeper - the light veil looked like a beat band on the navy)
+        cv.hair(Rect(x1, y + RH - 1, 1, 1), Col.decor == DECOR_BRICKS ? (Col.decorDark ? hl : MixColor(hl, cb, 0.5f)) : MixColor(hl, 0xFF000000, 0.075f));
+      if (s2 >= tl && !tlVeil) cv.fill(Rect(x0, y, x1 - x0 + hg, RH - 1 + hg), WithA(0xFF000000, Col.decor == DECOR_BRICKS ? 0x70 : 0x30));   // past the track's own length (10.47, Bricks: deeper - the light veil looked like a beat band on the navy)
     }
     // the events (9.24: a long one - Gated / Looping pads - runs over the steps it lasts)
     for (int s2 = 0; s2 < L; s2++) {
@@ -11778,13 +11792,15 @@ void App::drawGrid() {
       const u32 dk = Col.decor == DECOR_BRICKS ? Col.inkLight : StyleFixed(0xFF1A1A1A, 0xFF282E2D);   // (10.25, Bricks: light on the mid baseplate)
       u32 mc = lv >= 1.f ? Col.accent : lv <= 0.f ? dk : MixColor(dk, Col.accent, lv);
       if (single) {
-        for (int k = 0; k < 8; k++) cv.fill(Rect(SX + SW + 8 - mw[k], y + 2 + k, mw[k], 1), mc);
+        if (cv.sc == 1.f) for (int k = 0; k < 8; k++) cv.fill(Rect(SX + SW + 8 - mw[k], y + 2 + k, mw[k], 1), mc);
+        else cv.tri(SX + SW + 8.f, y + 2.f, SX + SW + 8.f, y + 10.f, SX + SW + 3.f, y + 6.f, mc);   // (11.21: a shape at other sizes)
       } else {   // 9.74 (as designed): a track with its own length has the arrow at its end
         int ax = P.trackLen[pad] && tl < L ? colX(tl, L) : SX + SW;
         if (ax <= SX + SW && ax >= SX) {   // (9.77: not over the names when the view is scrolled past the track's end)
           static const int bw[9] = {1, 2, 4, 5, 6, 5, 4, 2, 1};   // (9.80, as designed: 9 rows, in the row's middle)
           const int ay = y + Max(0, (RH - 9) / 2);
-          for (int k = 0; k < 9; k++) cv.fill(Rect(ax + 8 - bw[k], ay + k, bw[k], 1), mc);
+          if (cv.sc == 1.f) for (int k = 0; k < 9; k++) cv.fill(Rect(ax + 8 - bw[k], ay + k, bw[k], 1), mc);
+          else cv.tri(ax + 8.f, (float)ay, ax + 8.f, ay + 9.f, ax + 2.f, ay + 4.5f, mc);
         }
       }
       if (mkh) hint = "Show this track's graph";
@@ -12061,7 +12077,8 @@ void App::drawGrid() {
     int tx = SX + SW + 11, ty0 = GRID_Y + 2, th0 = Max(0, (single ? 323 + gExtH : NAV_Y - 30) - ty0);   // (10.41: none left in a short window)
     int th = maxScroll > 0 ? Max(16, th0 * viewH / Max(1, contentH)) : th0;
     int ty = ty0 + (maxScroll > 0 ? (th0 - th) * rowScroll / maxScroll : 0);
-    if (th0 >= 16) {
+    if (th0 >= 16 && cv.sc != 1.f) cv.rrect((float)tx, (float)ty, 8.f, th - 2.f, 2.f, Col.navThumb);   // (11.21: between sizes a smooth thumb)
+    else if (th0 >= 16) {
     cv.fill(Rect(tx + 1, ty, 6, 1), Col.navThumb);
     cv.fill(Rect(tx, ty + 1, 8, th - 5), Col.navThumb);
     cv.fill(Rect(tx + 1, ty + th - 4, 6, 1), Col.navThumb);
@@ -12959,11 +12976,11 @@ void App::drawPadOptions() {
       u32 line = MixColor(pc, 0xFF000000, ((pc >> 16 & 255) * 3 + (pc >> 8 & 255) * 6 + (pc & 255)) < 1120 ? 0.35f : 0.25f);
       u32 line8 = MixColor(Col.panel, 0xFF000000, 0.75f);
       cv.fill(row, Col.panel);
-      cv.fill(Rect(ex, row.y, ew, 1), line);
+      cv.hair(Rect(ex, row.y, ew, 1), line);
       int bot = row.b() - 1;
-      cv.fill(Rect(ex, bot, ew, 1), line);
+      cv.hair(Rect(ex, bot, ew, 1), line);
       int top = r.y + 3;
-      for (int v = 0; v < 128; v++) cv.fill(Rect(ex + v * ew / 128, top, 1, bot - top), v && v % 8 == 0 ? line8 : line);
+      for (int v = 0; v < 128; v++) cv.hair(Rect(ex + v * ew / 128, top, 1, bot - top), v && v % 8 == 0 ? line8 : line);
       if (!pd.layerSample(l) || !vmode) {
         if (ui.mouseIn(r)) hint = noTip;
         continue;
@@ -13759,11 +13776,7 @@ void App::drawWaveMain() {
       if (on) c = ShownContrast(StyleMap(Col.accent), sb) < 3.f ? MixColor(Col.accent, ink, 0.45f) : Col.accent;
       else c = h ? ink : MixColor(ink, Col.rulerBg, 0.3f);
     }
-    for (int j = 0; j < ic.h; j++)
-      for (int i = 0; i < ic.w; i++) {
-        int v = ic.px[j * ic.w + i] - '0';
-        if (v > 0) cv.fill(Rect(ic.x + i, ic.y + j, 1, 1), WithA(c, (u8)(v * 255 / 9)));
-      }
+    cv.pixmap(ic.x, ic.y, ic.w, ic.h, ic.px, c);   // (11.21: resampled between sizes)
     if (h && tips[k]) {
       hint = k < 2 ? Str::fmt("%s: %s", tips[k], on ? "On" : "Off") : Str(tips[k]);
       hint.whole = true;   // 10.1 (as designed): "... - Snap To Start And End Markers" whole
@@ -18164,12 +18177,16 @@ void App::drawSong() {
     cv.textBox(cv.textWidth(FONT_NORMAL, bl) > 52 ? FONT_SMALL : FONT_NORMAL, Rect(box.x + 2, box.y, 55, box.h), bl, Col.text);   // (10.32: 2 px in, as the other dropdowns)
     int tx = 374, ty = box.y + box.h / 2 - 3;
     const u32 sic = IcOn(Col.raised);   // (10.23, Bricks / Arcade: readable on the grey box; others: Col.text, as before)
-    cv.fill(Rect(tx, ty, 7, 1), sic); cv.fill(Rect(tx + 1, ty + 1, 5, 1), sic); cv.fill(Rect(tx + 1, ty + 2, 5, 1), sic);
-    cv.fill(Rect(tx + 2, ty + 3, 3, 1), sic); cv.fill(Rect(tx + 3, ty + 4, 1, 2), sic);
+    DdArrow(cv, (float)tx, (float)ty, sic);
     bool uh = ui.mouseIn(upR), dh = ui.mouseIn(dnR);
     // (10.32: + and - centred in their strip, the - as far from the bottom as the + from the top)
-    cv.fill(Rect(393, 96, 5, 1), uh ? Col.accent : sic); cv.fill(Rect(395, 94, 1, 5), uh ? Col.accent : sic);
-    cv.fill(Rect(393, 105, 5, 1), dh ? Col.accent : sic);
+    if (cv.sc == 1.f) {
+      cv.fill(Rect(393, 96, 5, 1), uh ? Col.accent : sic); cv.fill(Rect(395, 94, 1, 5), uh ? Col.accent : sic);
+      cv.fill(Rect(393, 105, 5, 1), dh ? Col.accent : sic);
+    } else {   // (11.21: shapes at other sizes)
+      PlusMinusBar(cv, 393.5f, 96.5f, 397.5f, 96.5f, uh ? Col.accent : sic); PlusMinusBar(cv, 395.5f, 94.5f, 395.5f, 98.5f, uh ? Col.accent : sic);
+      PlusMinusBar(cv, 393.5f, 105.5f, 397.5f, 105.5f, dh ? Col.accent : sic);
+    }
     if (ui.mouseIn(menuPart) && (in.pressed[1] || (in.pressed[0] && tool == 1))) {
       ui.openMenu(idTool, box.x, box.b(), tools, 2);
       ui.menu.checked = tool;
@@ -18269,7 +18286,7 @@ void App::drawSong() {
     if (x <= gx || x >= gx + gw) continue;
     bool isBar = fmod(bt, BAR) < 1e-6;
     if (!isBar && ppb < 8) continue;
-    cv.fill(Rect(x, gy, 1, RULER), isBar ? StyleFixed(0xFF3E3E3E, 0xFFBABCBD) : StyleFixed(0xFF2E2E2E, 0xFF919597));   // (9.86: the full height, as designed)
+    cv.hair(Rect(x, gy, 1, RULER), isBar ? StyleFixed(0xFF3E3E3E, 0xFFBABCBD) : StyleFixed(0xFF2E2E2E, 0xFF919597));   // (9.86: the full height, as designed)
   }
   int lxa = bx(sg.loopA) + 1, lxb = bx(sg.loopB);
   bool loopVis = p->loopSong && lxb > gx && lxa < gx + gw;   // (9.86: shown with Song mode off too, as designed)
@@ -18320,20 +18337,21 @@ void App::drawSong() {
     if (lh && in.pressed[0]) { p->cur = e; p->setContext(e); }
     bool cur = e == p->cur;
     u32 rowLine = Col.decor == DECOR_HEAT ? 0xFF000000 : cur ? shade(0.3f) : StyleLightFixed(shade(0.1f), 0xFFDDE1E2);   // (9.86: the light skin's measured greys)
-    cv.fill(Rect(gx, y, gw, 1), rowLine);
-    cv.fill(Rect(gx, y + 1, gw, LANE - 2), Col.decor == DECOR_HEAT ? laneBg(e) : cur ? (Col.decor == DECOR_BRICKS ? MixColor(Col.panel, 0xFF7EDCCD, 0.4f) : shade(0.25f)) : Col.panel);
+    const int hgl = cv.sc != roundf(cv.sc) ? 1 : 0;   // 11.21: between sizes the lane runs under its two lines (whole pixels, side by side with the next lane's)
+    cv.fill(Rect(gx, y + 1 - hgl, gw, LANE - 2 + 2 * hgl), Col.decor == DECOR_HEAT ? laneBg(e) : cur ? (Col.decor == DECOR_BRICKS ? MixColor(Col.panel, 0xFF7EDCCD, 0.4f) : shade(0.25f)) : Col.panel);
     if (Col.decor == DECOR_BRICKS) BricksChip(cv, lab.r() - 13, lab.y + (LANE - 2) / 2 - 7, Col.rowPal[e % 8]);
-    cv.fill(Rect(gx, y + LANE - 1, gw, 1), rowLine);
+    cv.hair(Rect(gx, y, gw, 1), rowLine, true);
+    cv.hair(Rect(gx, y + LANE - 1, gw, 1), rowLine);
     for (int bt = (int)b0; bt < b0 + viewBeats + 1; bt++) {
       int x = bx(bt);
       if (x < gx || x > gx + gw) continue;
       bool isBar = fmod(bt, BAR) < 1e-6;
       if (!isBar && ppb < 8) continue;
       if (StyleLight())   // 9.86 (measured): the light skin's lines run through the row lines - bars solid, beats half see-through
-        cv.fill(Rect(x, y, 1, LANE), isBar ? Col.raised : WithA(Col.raised, 0x7E));
-      else cv.fill(Rect(x, y + 1, 1, LANE - 2), Col.decor == DECOR_HEAT ? (isBar ? 0xFF2E2E32 : 0xFF19191B) : isBar ? Col.raised : (cur ? shade(0.37f) : shade(0.25f)));
+        cv.hair(Rect(x, y, 1, LANE), isBar ? Col.raised : WithA(Col.raised, 0x7E));
+      else cv.hair(Rect(x, y + 1, 1, LANE - 2), Col.decor == DECOR_HEAT ? (isBar ? 0xFF2E2E32 : 0xFF19191B) : isBar ? Col.raised : (cur ? shade(0.37f) : shade(0.25f)));
     }
-    cv.fill(Rect(gx, y, 1, LANE), Col.raised);
+    cv.hair(Rect(gx, y, 1, LANE), Col.raised);
   }
   if (loopVis && !StyleLight()) {   // 9.50 (as designed): outside the loop region the lanes are darker
     int lt = gy + RULER, lhh = LANE * Plugin::kEngines;
@@ -18437,8 +18455,9 @@ void App::drawSong() {
       cv.fill(Rect(x, gy + RULER, 1, gh - RULER), 0xFFFF4B3A);
       ArcadePlayArrow(cv, x, gy, gy + RULER, gx - 20, gx + gw + 20);
     } else {
-    for (int k = 0; k < 4; k++) cv.fill(Rect(x - 5 + k, gy + k, 9 - 2 * k, 1), 0xFF1A1A1A);
-    cv.fill(Rect(x - 1, gy + 4, 2, 1), 0xFF1A1A1A);
+    if (cv.sc == 1.f) { for (int k = 0; k < 4; k++) cv.fill(Rect(x - 5 + k, gy + k, 9 - 2 * k, 1), 0xFF1A1A1A);
+    cv.fill(Rect(x - 1, gy + 4, 2, 1), 0xFF1A1A1A); }
+    else cv.tri(x - 5.f, (float)gy, x + 4.f, (float)gy, x - 0.5f, gy + 5.f, 0xFF1A1A1A);   // (11.21: between sizes a smooth arrow)
     cv.fill(Rect(x, gy + 5, 1, RULER - 5), 0xFF1A1A1A);
     cv.fill(Rect(x, gy + RULER, 1, gh - RULER), StyleLight() ? 0xFF1A1A1A : Col.topBg);
     }
@@ -18833,7 +18852,8 @@ void App::drawSong() {
       cv.popClip();
     } else {
     cv.fill(Rect(x, y + LANE / 2 - 1, 1, LANE - LANE / 2), 0xFF000000);
-    for (int k = 0; k < 3; k++) cv.fill(Rect(x, y + LANE - 4 + k, 2 + k, 1), 0xFF000000);
+    if (cv.sc == 1.f) for (int k = 0; k < 3; k++) cv.fill(Rect(x, y + LANE - 4 + k, 2 + k, 1), 0xFF000000);
+    else cv.tri((float)x, y + LANE - 5.f, (float)x, y + LANE - 1.f, x + 4.5f, y + LANE - 1.f, 0xFF000000);
     }
   }
   // the hovered part's  - + []  (on top)
@@ -21302,7 +21322,8 @@ void App::drawMapping() {
       cv.textBox(FONT_SMALL, Rect(tc.x + 3, y, tc.w - 26, 20), tn, rt);
       cv.fill(Rect(tc.r() - 20, y, 1, rowP), MixColor(Col.panel, 0xFF000000, 0.55f));
       int ax = tc.r() - 13, ay = y + 6;
-      for (int j = 0; j < 4; j++) cv.fill(Rect(ax + j, ay + 2 * j, 7 - 2 * j, 2 - (j == 3 ? 1 : 0)), rt);
+      if (cv.sc == 1.f) for (int j = 0; j < 4; j++) cv.fill(Rect(ax + j, ay + 2 * j, 7 - 2 * j, 2 - (j == 3 ? 1 : 0)), rt);
+      else cv.tri((float)ax, (float)ay, ax + 7.f, (float)ay, ax + 3.5f, ay + 7.f, rt);
       if (ui.mouseIn(tc) && in.pressed[0]) {
         ui.openMenu(tid, tc.x, tc.b() + 1, kMapTypes, MAPTYPE_COUNT, k);
         ui.menu.minW = tc.w;

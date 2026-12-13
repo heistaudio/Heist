@@ -131,6 +131,9 @@ struct Canvas {
   void hline(int x0, int x1, int y, u32 c) { fill(Rect(x0, y, x1 - x0, 1), c); }
   void vline(int x, int y0, int y1, u32 c) { fill(Rect(x, y0, 1, y1 - y0), c); }
   void frame(Rect r, u32 c);   // 1 px outline
+  void hair(Rect r, u32 c, bool atStart = false);    // 11.21: a 1 px line (r.w or r.h 1): between sizes always whole device pixels thick, at its end
+  void fillPhys(Rect r, u32 c);   // device pixels
+  void pixmap(int lx, int ly, int pw, int ph, const char* px, u32 c);   // 11.21: a little picture of alphas '0'-'9', resampled by area between sizes
   void rrect(float x, float y, float w, float h, float rad, u32 c);
   void rrect(Rect r, float rad, u32 c) { rrect((float)r.x, (float)r.y, (float)r.w, (float)r.h, rad, c); }
   void rrectStroke(float x, float y, float w, float h, float rad, float t, u32 c);

@@ -252,7 +252,8 @@ void HeatPlayHead(Canvas& cv, int x, int y0, int yr, int y1) {
   cv.fill(Rect(x - 2, yr, 5, y1 - yr), 0x30FF6A2A);
   cv.fill(Rect(x - 1, yr, 3, y1 - yr), 0x60FF8A1F);
   cv.fill(Rect(x, y0 + 4, 1, y1 - y0 - 4), kHHot);
-  for (int k = 0; k < 5; k++) cv.fill(Rect(x - 5 + k, y0 + k, 11 - 2 * k, 1), k < 1 ? kHHot : kHOrange);
+  if (cv.sc == 1.f) for (int k = 0; k < 5; k++) cv.fill(Rect(x - 5 + k, y0 + k, 11 - 2 * k, 1), k < 1 ? kHHot : kHOrange);
+  else { cv.tri(x - 5.f, (float)y0, x + 6.f, (float)y0, x + 0.5f, y0 + 5.5f, kHOrange); cv.fill(Rect(x - 5, y0, 11, 1), kHHot); }
 }
 
 // a button of the pad modes (Chromatic, Velocity, Engine M+S, x0x): the pad's matte body, lit from underneath by 'glow'

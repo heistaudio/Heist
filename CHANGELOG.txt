@@ -1,6 +1,17 @@
 Heist - changelog
 =================
 
+11.21  (13 December 2026)
+
+- UI scaling between whole sizes (110 / 120 / 125 / 135 / 150 %...) is sharper and even:
+  - The grid lines (pattern, song, velocity lane) are all the same thickness - before, some came out 1 px and some 2 px.
+  - Box edges, outlines and dots sit on whole pixels, so they are crisp instead of soft.
+  - The small arrows (drop-downs, row ends, the song play position, the mapping table) and the + / - signs are smooth
+    shapes instead of stair-stepped pixels; the waveform's A / F and zoom pictures are scaled smoothly.
+  - The pattern grid's scroll thumb has smooth round ends.
+  - 100 % looks exactly as before.
+- Browser: Favourite sounds shows an outlined star, the same size as the other icons.
+
 11.20  (13 December 2026)
 
 - Faster drawing again: the padlocks, dice and browser icons are worked out once per size and kept, instead of being drawn
