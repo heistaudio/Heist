@@ -337,7 +337,7 @@ void BricksSlider(Canvas& cv, Rect r, float n, bool lit, u32 c) {
 }
 
 // a large tile of the Scenes page: empty = a flat pale plate; stored = a brick with studs along its top
-// 10.54 (the owner's mock-up): the scene grid is a grey baseplate. An empty scene is a slot sunk in it (a dark lip along
+// 10.54 (the mock-up): the scene grid is a grey baseplate. An empty scene is a slot sunk in it (a dark lip along
 // its top, four flat studs); a stored one a brick sitting in its slot (its studs stand on its top edge, inside the
 // slot - no lift, no shadow); the selected one has a white outline (an empty one selected: a yellow brick)
 void BricksSceneTile(Canvas& cv, Rect r, u32 c, bool brick, bool sel) {

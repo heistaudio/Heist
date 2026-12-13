@@ -820,7 +820,7 @@ struct FxBitCrush : FxDsp {
   void retrig() override { ph = 1; }   // 10.94: (the sampling clock starts over on a hit)
 };
 
-// 10.92: the Channel Compressor as designed (measured, fitted to the reference within about 0.5 dB): a feed-forward
+// 10.92: the Channel Compressor as designed (measured, fitted to the design within about 0.5 dB): a feed-forward
 // compressor on the CompCore. Per Ratio button: threshold (dB, after Input), slope, soft knee and the gain it adds; a
 // one-pole 35 Hz high pass in the path (15 Hz on Nuke!). Attack 0..1 = 0 .. 1.57 ms, Release 0..1 = 31 ms .. 2.3 s
 // (on Release^0.846, log-spaced); a quick 0.5 ms RMS detector.

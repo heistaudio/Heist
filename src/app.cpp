@@ -430,7 +430,7 @@ void App::toolsMenuResult(u32 id) {
   int r = ui.menuResult(id);
   if (r < 0) return;
   if (r == 0) panel = PANEL_PREFS;
-  else if (r == 2) {   // 10.71 (owner): the question opens where the Tools menu was, under Tools - not at the mouse
+  else if (r == 2) {   // 10.71 (HeistAudio): the question opens where the Tools menu was, under Tools - not at the mouse
     static const char* items[2] = {"Reset Heist - the current state is lost", "Cancel"};
     const int mx = ui.menu.x - ui.ox, my = ui.menu.y - ui.oy;   // (the menu just closed keeps its place)
     ui.openMenu(kIdResetAsk, mx, my, items, 2);
@@ -475,7 +475,7 @@ void App::resetHeist() {
 static float KnobN(float v, float mn, float mx, float curve);
 // the moving modulation (classic draws it lighter than the value arc)
 // 10.53: Help > About's credits - a line, then 0.3 s of nothing before the next (was 2 s); even = a line, odd = the gap
-// (10.54, the owner's choice from the mock-up: each line 4 s - 10.53's 2 s was too fast)
+// (10.54, HeistAudio's choice from the mock-up: each line 4 s - 10.53's 2 s was too fast)
 static int AboutPhase(double t) {
   const double kShow = 4.0, kGap = 0.3;
   int s = (int)(Max(0.0, t) / (kShow + kGap));
@@ -1955,7 +1955,7 @@ bool App::frame() {
     for (int i = 0; i < 3; i++) in.down[i] = in.pressed[i] = in.released[i] = false;
   }
   // 9.42: a release the window never got (the host kept it) must not leave something dragging: once no button has been
-  // down for a quarter of a second, nothing is (9.81, audit: the real buttons - a dialog holds them back from the rest of
+  // down for a quarter of a second, nothing is (9.81, check: the real buttons - a dialog holds them back from the rest of
   // the window, and a drag inside the dialog stopped after a quarter of a second)
   const bool* realDown = modal ? held.down : in.down;
   if (!realDown[0] && !realDown[1] && !realDown[2]) {
@@ -6595,9 +6595,9 @@ static void EraserIcon(Canvas& cv, Rect r, u32 c, u32 bg) {
   cv.fill(Rect(r.x + 11, r.y + 16, 6, 1), c);
 }
 
-// 10.64 (the owner's): the 3D padlock and die - the same pictures in every skin, easy to see on any background (10.67, the
-// owner's: the 3D die back - 10.66's flat one undone)
-// 11.18 (the owner's): a flat padlock and die - solid shapes with the keyhole / pips cut out, in the skin's ink (dark or light, whichever reads on the
+// 10.64 (HeistAudio's): the 3D padlock and die - the same pictures in every skin, easy to see on any background (10.67, the
+// HeistAudio's: the 3D die back - 10.66's flat one undone)
+// 11.18 (HeistAudio's): a flat padlock and die - solid shapes with the keyhole / pips cut out, in the skin's ink (dark or light, whichever reads on the
 // background under them) - sharp at every UI size. (10.64-11.17: 3D pictures.)
 static void FlatRRect(float (*pt)[2], int& n, float x0, float y0, float x1, float y1, float r) {   // a rounded box's outline
   const float cxs[4] = {x1 - r, x0 + r, x0 + r, x1 - r}, cys[4] = {y0 + r, y0 + r, y1 - r, y1 - r};
@@ -6956,7 +6956,7 @@ void App::diceTypeMenu(int pad, int x, int y) {
   ui.openMenu(HashId("pb.dicetype"), x, y, items, ST_COUNT + 1, pad);
 }
 
-// ---------------------------------------------------------------- 10.59 Generate (the owner's mock-up B)
+// ---------------------------------------------------------------- 10.59 Generate (the mock-up B)
 static void PrefPanel(Canvas& cv, Rect pr);
 // A genre's drum patterns (genre.h) for the shown tracks, and sounds for their pads from the Library: Original plays a
 // pattern as it was made, Varied makes a change or two from what the genre's patterns do (where they hit and how hard),
@@ -7071,7 +7071,7 @@ int App::generate() {
   GenGroove& g = *gp;
   GenGroove& tmp = *tp;
   bool noFit = false;
-  // 10.63 (owner: "it defaults to 128 even after setting it to 64"): the pattern keeps the step length and the number of
+  // 10.63 (HeistAudio: "it defaults to 128 even after setting it to 64"): the pattern keeps the step length and the number of
   // steps it has - a genre pattern that fits that step length first; only when none does, one at its own step length
   // (the pattern then as long in time as before)
   bool ownRes = false;
@@ -7312,7 +7312,7 @@ void App::genRow(int pad) {
   for (int r = 0; r < Pattern::kRows && !others; r++)
     if (r != pad) for (int s2 = 0; s2 < Pattern::kMaxSteps && !others; s2++) others = P.vel[r][s2] != 0;
   GenTrack* t = new GenTrack;
-  // 10.63 (owner): the pattern keeps its step length and Steps - a track at its step length first; only on an otherwise
+  // 10.63 (HeistAudio): the pattern keeps its step length and Steps - a track at its step length first; only on an otherwise
   // empty pattern, when none fits, one at its own step length (the pattern then as long in time as before)
   bool got = GenRandomTrack(genre, type, P.res, Clamp(P.length, 1, Pattern::kMaxSteps), GenRowSig(P, pad), genRng, *t);
   if (!got && !others) got = GenRandomTrack(genre, type, -1, 0, GenRowSig(P, pad), genRng, *t);
@@ -7487,7 +7487,7 @@ void App::diceButtons(int x, int xBack, int xSim) {
   if (Col.hstyle) GBox(cv, dr, flash ? Col.accent : (dh ? MixColor(bgN, 0xFFFFFFFF, 0.06f) : bgN), Col.bg);
   else cv.rrect(dr, 2, flash ? Col.accent : (dh ? Col.raisedHi : bgN));
   (void)ic;
-  // 11.19 (the owner's): the colour of the toolbar's other icons (the eraser, Back, the gear) in every skin
+  // 11.19 (HeistAudio's): the colour of the toolbar's other icons (the eraser, Back, the gear) in every skin
   if (DiePic(cv, Rect(dr.x + 1, dr.y + 1, 18, 18), kDieBarPx, true, dieBar, 1.f, dh, flash ? Col.onAccent : Col.icon)) animNext = true;   // 10.64: rolls with every roll
   if (dh) {
     ui.hot = idDice;
@@ -8239,7 +8239,7 @@ void App::drawPatternToolbar() {
   }
   // 9.48, 9.74: the right group (Tempo Modifier, Swing, Graph Rec, the pattern keys) stays at the window's right edge
   const int squeeze = gExtW, dragW = 90;
-  // 10.59: Generate... (the owner's mock-up B) between Drag Edits and Tempo Modifier; when the page is narrow Drag Edits gives
+  // 10.59: Generate... (the mock-up B) between Drag Edits and Tempo Modifier; when the page is narrow Drag Edits gives
   //   it up to 35 px, and once the toolbar folds it moves left into the room the folded buttons leave (or into the gear's menu)
   const int genRight = 995 + squeeze - 4;   // (the Tempo Modifier's caption starts at 995)
   int dragCut = 0, genX = stage == 0 ? 912 : stage == 1 ? 818 : 595;
@@ -9108,7 +9108,7 @@ void App::drawPanel() {
   else if (panel == PANEL_MISSING) drawMissing();
   else if (panel == PANEL_EXPORT) drawExport();
   if (panel == PANEL_NONE) panelWas = PANEL_NONE;
-  if (NowSeconds() - t0 > 0.1) firstFrame = true;   // 9.81 (audit): a file / folder picker ran (Browse..., Find...): show what it changed now
+  if (NowSeconds() - t0 > 0.1) firstFrame = true;   // 9.81 (check): a file / folder picker ran (Browse..., Find...): show what it changed now
   // (9.81: no longer drawn again every tick while a panel is open - about 80 % of a core for a still picture; input, the
   //   fades and glides, menus and the half-second idle frame redraw it)
 }
@@ -9932,7 +9932,7 @@ void App::drawExport() {
   PrefPanel(cv, Rect(px, 0, 522, panelH));
   const u32 ink = Col.decor == DECOR_BRICKS ? BrDk(0xFF2B2D36, Col.text) : Col.decor == DECOR_ARCADE ? ArDk(0xFF14151C, 0xFFE9E5D9) : StyleFixed(0xFFEDF1F3, kPrefInk);
   bool ch = false;
-  // 10.58 (the owner's mock-up B): each group in its own frame, its title on the frame; labels to a column at x 242, the
+  // 10.58 (the mock-up B): each group in its own frame, its title on the frame; labels to a column at x 242, the
   //   16 px boxes at 250, rows 24 px apart, 16 px between frames; Cancel / Export under the last frame
   const int C = px + 250;   // the boxes' and the menus' column
   const u32 frameInk = WithA(ink, 0x48);
@@ -11207,7 +11207,7 @@ static void RowLockIcon(Canvas& cv, Rect r, bool on, bool hover, u32 bg) {   // 
 }
 // 10.60: a track row's dice (10.64: the 3D die showing three; it rolls when the track is diced; faded when the track is locked)
 static bool RowDiceIcon(Canvas& cv, Rect r, bool hover, DieRoll& d, bool locked) {
-  return DiePic(cv, r, kDieRowPx, false, d, locked ? 0.35f : 0.75f, hover && !locked);   // (11.19, the owner's: toned as the open lock beside it; dimmer when the row is locked)
+  return DiePic(cv, r, kDieRowPx, false, d, locked ? 0.35f : 0.75f, hover && !locked);   // (11.19, HeistAudio's: toned as the open lock beside it; dimmer when the row is locked)
 }
 static void SetBit(u32& lo, u32& hi, int r, bool on) {
   u32& w = r < 32 ? lo : hi;
@@ -11688,7 +11688,7 @@ void App::drawGrid() {
     if (mh || shh) hint.at.h -= 2;   // the classic tip sits 2 px higher here
     if (mh && in.pressed[0]) SetBit(P.muteLo, P.muteHi, pad, !tm);
     if (shh && in.pressed[0]) SetBit(P.soloLo, P.soloHi, pad, !ts);
-    if (visible) {   // 10.59 / 10.60 (the owner's): the track's pattern lock (Generate keeps it), and its dice (a new pattern of the
+    if (visible) {   // 10.59 / 10.60 (HeistAudio's): the track's pattern lock (Generate keeps it), and its dice (a new pattern of the
                      //   genre for this track alone - the pad's own lock keeps its sound, in the pad bank)
       Rect lr(lk0, y, 13, RH - 1), dr(lk0 + 19, y, 13, RH - 1);
       const bool on = P.trackLocked(pad);
@@ -11834,7 +11834,7 @@ void App::drawGrid() {
         cv.fill(Rect(x0, y, x1 - x0 + (s2 == L - 1 ? 0 : 1), RH), veil);
       }
     }
-    // (10.65, the owner's: no padlock in a locked track's first step any more - the lock beside the track name shows it)
+    // (10.65, HeistAudio's: no padlock in a locked track's first step any more - the lock beside the track name shows it)
     if (P.trackLen[pad] && running && nowCol && sq.playAbs >= 0) {
       int ps = (int)fmod(sq.playAbs, (double)tl);
       if (ps < L) cv.frame(Rect(colX(ps, L), y, colX(ps + 1, L) - colX(ps, L) - 1, RH - 1), WithA(Col.playTint, 200));
@@ -15643,7 +15643,7 @@ void App::drawSlicer() {
       regionChanged = true;
     } else ui.active = 0;
   }
-  // mouse in the waveform: tools, audition, menu
+  // mouse in the waveform: tools, reviewion, menu
   static const u32 idSliceMenu = HashId("sl.menu"), idTypeMenu = HashId("sl.typemenu");
   bool inWave = ui.mouseIn(wv) && !nearA && !nearB && ui.active != idA && ui.active != idB;
   int sliceAt = -1;
@@ -15750,7 +15750,7 @@ void App::drawSlicer() {
       for (int t = 0; t < 5; t++) items[3 + t] = kSlTypeName[t];
       ui.openMenu(idTypeMenu, in.mx, in.my, items, 8, sliceAt);
       ui.menu.checked = 3 + slicerType(sliceAt);
-    } else if (sliceAt >= 0) {   // audition the slice under the mouse
+    } else if (sliceAt >= 0) {   // reviewion the slice under the mouse
       int a, b;
       slicerSlice(sliceAt, &a, &b);
       e.previewFrom = a;
@@ -17878,7 +17878,7 @@ void App::drawScenes() {
   int base = sceneRow0 * 4;
   // the 16 tiles: bottom row first (MIDI notes go up from the bottom-left, like classic)
   static const u32 idTileMenu = HashId("sc.tilemenu");
-  if (G && Col.decor == DECOR_BRICKS)   // 10.54 (the owner's mock-up): the tiles sit on a grey baseplate
+  if (G && Col.decor == DECOR_BRICKS)   // 10.54 (the mock-up): the tiles sit on a grey baseplate
     BricksScenePlate(cv, Rect(tx - 7, 113, 4 * tp - 5 + 15, 3 * tPitch + tH + 12), tx, 119, tp, tw, tPitch, tH);
   for (int row = 0; row < 4; row++)
     for (int col = 0; col < 4; col++) {
@@ -17913,7 +17913,7 @@ void App::drawScenes() {
       } else
       if (Col.decor == DECOR_BRICKS) {   // Bricks: an empty scene is a pale plate, a stored one a brick in a colour of its own, the selected one banded white
         float hv2 = ui.glide(HashId("sc.tilehov", i), th ? 1.f : 0.f, Anim::Hover);
-        // 10.54 (the owner's mock-up): a stored scene a brick in its own colour sitting in its slot, an empty one a grey slot;
+        // 10.54 (the mock-up): a stored scene a brick in its own colour sitting in its slot, an empty one a grey slot;
         //   the selected one has a white outline - an empty one selected is a yellow brick
         const bool on = sel || sv > 0.5f;
         bg = sc.used ? MixColor(Col.rowPal[i % 8], 0xFFFFFFFF, 0.12f * hv2) : on ? 0xFFF2C94A : MixColor(0xFF6E7680, 0xFF88909A, hv2);

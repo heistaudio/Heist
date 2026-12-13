@@ -254,7 +254,7 @@ void Engine::startVoice(Voice& v, int pad, int layer, Sample* s, float vel01, in
   // a one-shot's Hold: 10.58 (measured, 20 pads fitted sample by sample - Hold 2 to 265 samples): its
   // release starts 2 samples later than 10.52 had it (10.52's "a sample before" came from a reading that drew straight
   // lines over the test tone's zero crossings); Length Bound as before
-  //   10.58 (the audit, measured): with an Attack the hold ends at max(Attack, 4) + Hold + 1 (a sample
+  //   10.58 (the review, measured): with an Attack the hold ends at max(Attack, 4) + Hold + 1 (a sample
   //   sooner than from the decay's start), and with Track Pitch those few samples are scaled too, as the times
   //   Length Bound (10.58, measured): its hold ends 2 samples after Attack + Hold
   v.eEnd = v.mode == MODE_LENGTH ? (double)v.eA + v.eD + v.eH + 2.0 : Max((double)v.eA, 4.0 * scale) + v.eD + v.eH + scale;

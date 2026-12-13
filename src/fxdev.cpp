@@ -239,7 +239,7 @@ struct FxShapeDist : FxDsp {
   void reset() override { sh.clear(); post.clear(); rest.clear(); }
 };
 
-// 10.93: the Driver as designed (measured, within about -35 dB of the reference's waveform): In Gain, then the model at its
+// 10.93: the Driver as designed (measured, within about -35 dB of the design's waveform): In Gain, then the model at its
 // Drive - the same measured curves as Shaped Distortion with sqrt 3 more headroom (c T(v / c)), so a model's small-signal
 // gain is the same but it saturates 4.8 dB higher - then Out Gain, Saturate (Analog Overdrive: a measured soft curve to
 // +0.2 dB) and Limit (Analog Limiting: a limiter to -1.65 dBFS on both sides together; its level is 0.26 x the sample's
@@ -664,7 +664,7 @@ struct FxWidthDsp : FxDsp {
   }
 };
 
-// 10.92: the Bus Compressor as designed (measured, fitted to the reference within about 0.5 dB): a feed-forward compressor on
+// 10.92: the Bus Compressor as designed (measured, fitted to the design within about 0.5 dB): a feed-forward compressor on
 // the CompCore with a 4.7 ms RMS detector. Threshold knob 0..1 = -47.9 .. +2.3 dB; per Ratio (2 / 4 / 10): threshold offset,
 // slope and a wide soft knee (measured ratios about 1.95, 3.9 and 6.4 : 1, below the labels). Attack steps: the first three as quick as the detector, then 3.5, 8.7 and 69 ms. Release
 // steps: 73 % at once + 27 % over 8.8 ms, then 91, 187 and 369 ms; Auto lets 64 % go at once and holds the rest (20 s).
@@ -701,7 +701,7 @@ struct FxBusComp : FxDsp {
   void reset() override { cc.clear(); }
 };
 
-// 10.92: the VCA Compressor as designed (measured, fitted to the reference within about 0.4 dB): a peak detector, a hard
+// 10.92: the VCA Compressor as designed (measured, fitted to the design within about 0.4 dB): a peak detector, a hard
 // knee, the gain reduction smoothed in dB. SC In only drives the detector (the signal itself passes at its own level);
 // Ratio knob k = 1 + 5.61 k : 1; Attack 0..1 = 77 us .. 62 ms and Release 0..1 = 13.8 ms .. 20 s (both log-spaced: the
 // top of Release all but holds).

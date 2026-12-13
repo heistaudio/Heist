@@ -252,7 +252,7 @@ struct App {
   void diceBack();
   void diceButtons(int x, int xBack, int xSim);
   void diceTypeMenu(int pad, int x, int y);
-  // 10.59 Generate (the owner's mock-up B): a panel under the pattern toolbar's Generate... button - genre, Original /
+  // 10.59 Generate (the mock-up B): a panel under the pattern toolbar's Generate... button - genre, Original /
   //   Varied / Mixed, what a click changes (patterns, sounds, swing), where the sounds come from; each track's Ptn / Snd
   //   locks (the track's own lock and its pad's lock) keep what they lock
   bool genOpen = false;

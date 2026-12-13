@@ -302,7 +302,7 @@ struct Plugin {
   void resetEngine(int e);
   void applyScene(int i, double beat);
   Song song;
-  int page = 0;              // pattern view: 1 Single (one graph under the grid), 0 a graph per track (10.41: a new instance: Single off - the owner's choice; 10.19-10.40 had it on, as designed)
+  int page = 0;              // pattern view: 1 Single (one graph under the grid), 0 a graph per track (10.41: a new instance: Single off - HeistAudio's choice; 10.19-10.40 had it on, as designed)
   int rowLane[64] = {0};     // lane open under each pad's grid row (LANE_NONE = closed)
   int rowLaneX[64][3] = {};  // 9.24: more graph lanes under a track (0 = none)
   int splitLane = LANE_VEL;  // graph shown in Single view

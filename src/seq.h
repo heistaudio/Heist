@@ -71,7 +71,7 @@ struct Pattern {
   signed char gv(int ln, int r, int s) const { return (signed char)(gx[ln][r][s] ^ (signed char)kLanes[ln].def); }
   void gs(int ln, int r, int s, int v) { gx[ln][r][s] = (signed char)((signed char)v ^ (signed char)kLanes[ln].def); }
   int tlen(int r) const { return trackLen[r] ? (int)trackLen[r] : (length < 1 ? 1 : length > kMaxSteps ? kMaxSteps : length); }
-  // 10.63 (owner: "I reduce the pattern to 32, it still plays 64"): Steps set by hand - a track with a length of its own
+  // 10.63 (HeistAudio: "I reduce the pattern to 32, it still plays 64"): Steps set by hand - a track with a length of its own
   // longer than the new length follows the pattern's (a shorter one keeps its own loop)
   void setSteps(int n) {
     length = n < 1 ? 1 : n > kMaxSteps ? kMaxSteps : n;

@@ -1041,7 +1041,7 @@ static Rect SubMenuRect(const Menu& m, Rect mr, const int* rows, int n, int ih, 
 // 9.76: a sub-menu's own sub-menu; flipped to the left it goes left of the top menu too, so it never covers it
 static Rect Sub2MenuRect(const Menu& m, Rect mr, Rect sm, const int* rows, int n, int ih, int cw, int ch, int subY) {
   Rect r = SubMenuRect(m, sm, rows, n, ih, cw, ch, subY, 2);
-  if (sm.x < mr.x) {   // 9.81 (audit): the sub-menu went left of the top menu - its own keeps going left (it opened over
+  if (sm.x < mr.x) {   // 9.81 (check): the sub-menu went left of the top menu - its own keeps going left (it opened over
     // the top menu, whose rows took the mouse first: its rows there couldn't be reached)
     if (sm.x - r.w + 3 >= 4) r.x = sm.x - r.w + 3;
     else if (mr.r() - 3 + r.w <= cw) r.x = mr.r() - 3;   // (no room on the left: right of the top menu)
@@ -1165,7 +1165,7 @@ void Ui::popEnd() {
   PopOpen& o = popStk[--popN];
   if (o.t < 1.f) { o.under.mix(cv, Smooth01(o.t)); glideMoving = true; }
   Pop& q = pops[o.slot];
-  q.fromPrev = o.r.w * o.r.h * 4 >= cv->lw * cv->lh;   // 9.81 (audit): a big one is taken from the last frame when it goes
+  q.fromPrev = o.r.w * o.r.h * 4 >= cv->lw * cv->lh;   // 9.81 (check): a big one is taken from the last frame when it goes
   if (q.fromPrev) { q.lastPR = cv->toPhys(o.r); q.last.px.clear(); }
   else q.last.grab(cv, o.r);   // (how it looks now: what fades out if it goes)
 }

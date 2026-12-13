@@ -405,7 +405,7 @@ int GenKeepSteps(const Pattern& P, int res) {
   return st < 1 ? 1 : st > Pattern::kMaxSteps ? Pattern::kMaxSteps : st;
 }
 void GenWrite(Pattern& P, int row, const GenTrack& t, int patLen) {
-  // 10.63 (owner): the track fills the pattern's own length, as set - a shorter one repeats, a longer one is cut there -
+  // 10.63 (HeistAudio): the track fills the pattern's own length, as set - a shorter one repeats, a longer one is cut there -
   // and follows it (no length of its own), so Steps changes it like any other track
   // (written on past the pattern's end too, repeating: Steps made longer afterwards repeats it - nothing plays there now)
   P.clearRow(row);

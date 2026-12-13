@@ -652,7 +652,7 @@ struct WinEditor : Editor {
   }
   double lastSize = 0;
 
-  HWND hostWindow() {   // the host's main window (the top owner of the window Heist is in): keys Heist doesn't use go there
+  HWND hostWindow() {   // the host's main window (the top HeistAudio of the window Heist is in): keys Heist doesn't use go there
     if (!homeParent || !IsWindow(homeParent)) return nullptr;
     HWND h = GetAncestor(homeParent, GA_ROOTOWNER);
     return h ? h : GetAncestor(homeParent, GA_ROOT);
@@ -1018,7 +1018,7 @@ struct WinEditor : Editor {
         return 0;
       }
       case WM_MOUSEMOVE:
-        {   // 9.81 (audit): a release the window never got (the host or another window took it): the move says no button is
+        {   // 9.81 (check): a release the window never got (the host or another window took it): the move says no button is
           // down - let go now (a drag kept following the mouse until the next click)
           static const WPARAM kMk[3] = {MK_LBUTTON, MK_RBUTTON, MK_MBUTTON};
           bool let = false;

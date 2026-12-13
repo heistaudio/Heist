@@ -456,7 +456,7 @@ struct X11Editor : Editor {
           in.ctrl = ev.xmotion.state & ControlMask;
           in.alt = ev.xmotion.state & Mod1Mask;   // 9.24: ALT can join a drag (fades, copies, no snapping)
           in.any = true;
-          if (!outDrag) {   // 9.81 (audit): a release the window never got: the move says no button is down - let go now
+          if (!outDrag) {   // 9.81 (check): a release the window never got: the move says no button is down - let go now
             static const unsigned kMask[3] = {Button1Mask, Button3Mask, Button2Mask};
             for (int b = 0; b < 3; b++)
               if (in.down[b] && !(ev.xmotion.state & kMask[b])) { in.down[b] = false; in.released[b] = true; }
@@ -937,7 +937,7 @@ struct X11Editor : Editor {
   // a key Heist has no use for goes to the host. GTK hosts (some DAWs on Linux) ignore sent key events, so the keyboard
   // goes back to the host's main window and the key is played again there with XTest (when libXtst is around); a click
   // in Heist takes the keyboard back
-  bool hostOwnsUs = false;   // hostTop is the window Heist sits in (no owner window to send keys to)
+  bool hostOwnsUs = false;   // hostTop is the window Heist sits in (no HeistAudio window to send keys to)
   unsigned fwdCode = 0;
   double fwdT = 0;
   int fwdUsed = 0;         // 10.37: the last key passed on that Heist used too (Heist's key code)

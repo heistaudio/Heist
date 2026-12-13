@@ -146,7 +146,7 @@ static void BricksTouches(Theme& t, bool dark) {
     // the beat lines stay as they are
     t.gLineL = C(0x4B5C47); t.gLineD = C(0x465441); t.gVLineL = C(0x50604B); t.gVLineD = C(0x4E604A);   // (10.25: the mid baseplate's grooves)
     t.gridSel = C(0x61807A);   // (10.25: the selected track's row, a teal wash on the darker plate)
-    // 10.47: a navy baseplate (the owner's pick of two mockups, 25 Nov 2026 - "I can't see anything" on the green): the
+    // 10.47: a navy baseplate (HeistAudio's pick of two mockups, 25 Nov 2026 - "I can't see anything" on the green): the
     // bricks stand out on it; every other beat a shade darker, the beat lines light, faint grooves between the steps
     t.gLight = C(0x2C3446); t.gDark = C(0x242B3B);
     t.gLineL = C(0x363E50); t.gLineD = C(0x313949); t.gVLineL = C(0x3E475A); t.gVLineD = C(0x3A4356);
@@ -311,7 +311,7 @@ static void BlueMatrixTouches(Theme& t) {
   t.knobHalo = C(0x1E1E1E);                             // knobs: a dark track ring with the blue value arc always on it
   t.knobArcAlways = 1;
   t.knobBodyHi = C(0x555555);
-  // 10.48 (owner: hard to see): File / Tools / Help light on the navy top bar (white under the mouse), and a browser tree
+  // 10.48 (HeistAudio: hard to see): File / Tools / Help light on the navy top bar (white under the mouse), and a browser tree
   // name under the mouse light blue (it took the dark blue accentDim, on the dark grey)
   t.menuInk = C(0xD0D4DA); t.menuInkHover = C(0xFFFFFF);
   t.treeHoverInk = C(0x7CC4F5);
