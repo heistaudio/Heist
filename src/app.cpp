@@ -6515,7 +6515,7 @@ static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float 
 }
 // a die in r: its face, or rolling (about 0.4 s from d.t: a dip, a tumble through faces, a small bounce on the new face).
 // Returns true while it moves (draw the next frame soon).
-static bool DiePic(Canvas& cv, Rect r, int px, bool bar, DieRoll& d, float a, bool hover) {
+static bool DiePic(Canvas& cv, Rect r, int px, bool bar, DieRoll& d, float a, bool hover, u32 col = 0) {   // col: its colour (0: the skin's ink)
   (void)bar;
   const double e = d.t >= 0 ? NowSeconds() - d.t : 1e9;
   int face = Clamp((int)d.face, 1, 6);
@@ -6528,7 +6528,8 @@ static bool DiePic(Canvas& cv, Rect r, int px, bool bar, DieRoll& d, float a, bo
   } else if (hover) sz *= 1.08f;
   const float x = r.x + (r.w - sz) * 0.5f, y = r.y + (r.h - sz) * 0.5f - lift, u = sz / 16.f;
   const u32 bg = PanelAt(cv, r.x, r.y);
-  const u32 ink = WithA(InkOnShown(cv.pixelAt(r.x, r.y)), (int)(255 * Clamp(a, 0.f, 1.f)));
+  const u32 base = col ? col : InkOnShown(cv.pixelAt(r.x, r.y));
+  const u32 ink = WithA(base, (int)((base >> 24) * Clamp(a, 0.f, 1.f)));
   const int ix = (int)floorf(x), iy = (int)floorf(y);
   const float fx = x - ix, fy = y - iy;
   cv.pushClip(r);
@@ -7355,7 +7356,8 @@ void App::diceButtons(int x, int xBack, int xSim) {
   if (Col.hstyle) GBox(cv, dr, flash ? Col.accent : (dh ? MixColor(bgN, 0xFFFFFFFF, 0.06f) : bgN), Col.bg);
   else cv.rrect(dr, 2, flash ? Col.accent : (dh ? Col.raisedHi : bgN));
   (void)ic;
-  if (DiePic(cv, Rect(dr.x + 1, dr.y + 1, 18, 18), kDieBarPx, true, dieBar, 1.f, dh)) animNext = true;   // 10.64: the 3D die (rolls with every roll)
+  // 11.19 (the owner's): the colour of the toolbar's other icons (the eraser, Back, the gear) in every skin
+  if (DiePic(cv, Rect(dr.x + 1, dr.y + 1, 18, 18), kDieBarPx, true, dieBar, 1.f, dh, flash ? Col.onAccent : Col.icon)) animNext = true;   // 10.64: rolls with every roll
   if (dh) {
     ui.hot = idDice;
     hint = "Dice: new sounds for the unlocked pads";
@@ -11055,7 +11057,7 @@ static void RowLockIcon(Canvas& cv, Rect r, bool on, bool hover, u32 bg) {   // 
 }
 // 10.60: a track row's dice (10.64: the 3D die showing three; it rolls when the track is diced; faded when the track is locked)
 static bool RowDiceIcon(Canvas& cv, Rect r, bool hover, DieRoll& d, bool locked) {
-  return DiePic(cv, r, kDieRowPx, false, d, locked ? 0.4f : 1.f, hover && !locked);
+  return DiePic(cv, r, kDieRowPx, false, d, locked ? 0.35f : 0.75f, hover && !locked);   // (11.19, the owner's: toned as the open lock beside it; dimmer when the row is locked)
 }
 static void SetBit(u32& lo, u32& hi, int r, bool on) {
   u32& w = r < 32 ? lo : hi;

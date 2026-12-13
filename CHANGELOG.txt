@@ -1,6 +1,11 @@
 Heist - changelog
 =================
 
+11.19  (13 December 2026)
+
+- Pad toolbar: the die takes the colour of the toolbar's other icons (the eraser, Back, the gear) in every skin.
+- Pattern rows: the die is toned as the open lock beside it, and dims further when the row is locked.
+
 11.18  (12 December 2026)
 
 - Pattern rows, pads and the pad toolbar: the padlock and the die are flat - a solid padlock with its keyhole cut out and a
