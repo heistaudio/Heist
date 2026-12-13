@@ -463,6 +463,7 @@ struct App {
   int rightTab = 0;                   // 0 pattern, 1 layer mixer, 2 pad mixer, 3 global mixer
   int mixView[4] = {0, 0, 0, 0};      // per page: 0 Mix, 1 Sends, 2 Effects
   int mixScroll[4] = {0, 0, 0, 0};    // horizontal scroll (pixels)
+  int fxScroll[4] = {0, 0, 0, 0};     // 11.16: the effects slots' own horizontal scroll (pixels)
   int gfxChan = 0;
   int mapSel = -1;          // MAPPING: the selected row
   int mapScroll = 0;        // 9.27: the first row shown

@@ -16775,7 +16775,7 @@ void App::drawFxView(const Strip& st) {
   const bool above = fxBot != 0;
   const int kFxEmptyW = 45;   // 9.81 (as designed): an empty slot is 45 px with its "+" and no words, above the strips too
   for (int k = 0; k < FxChain::kSlots; k++) total += FxSlotW(ch, k, above);
-  int& scroll = mixScroll[rightTab];
+  int& scroll = fxScroll[rightTab & 3];   // (11.16: its own - shared with the strips, the effects above them reset their scroll)
   viewW -= 10;   // 9.50 (as designed): a scroll bar at the right and one under the slots
   if (fxReveal >= 0 && fxRevealChain == &ch) {   // an effect just added: brought into view with the + after it
     int a0 = 0;
@@ -17256,16 +17256,21 @@ void App::drawMixer() {
   // 9.25: with room enough (a tall window, or the page stretched over the Pad Editor) the selected channel's
   // effects show above the mixer (9.50: 203 px, as designed; the strips under them go tall)
   const int kFxAboveH = 203;
+  // 11.16 (as designed, measured): the effects come above the strips from a page foot of 455 px down (between 448 and
+  //   462 in the measurements) - first over the compact strips, then the taller ones as the page grows. (9.25-11.15 waited
+  //   for 644: the effects-and-compact-strips stage was missing.)
+  const bool fxRoom = Col.hstyle && MX_B >= 455;
   // 9.80 (as designed): with the effects shown above the strips there is no Effects view - it goes back to Mix
-  if (Col.hstyle && view == 2 && MX_B - 437 >= kFxAboveH + 4) view = 0;
-  int fxAbove = view != 2 && Col.hstyle && MX_B - 437 >= kFxAboveH + 4 ? kFxAboveH : 0;   // 9.31: the Global Mixer too
+  if (fxRoom && view == 2) view = 0;
+  int fxAbove = view != 2 && fxRoom ? kFxAboveH : 0;   // 9.31: the Global Mixer too
   // left column: Mix / Sends / Effects (9.50: beside the strips, under the effects when they show above)
   static const char* views[3] = {"Mix", "Sends", "Effects"};
   for (int v = 0; v < 3; v++) {
     Rect r(RX + 4, MX_Y + 2 + v * 22, 44, 18);
     if (Col.hstyle) r = Rect(317, 87 + fxAbove + v * 22, 45, 20);
     refLearn(views[v], page == 1 ? "Layer Mixer" : page == 2 ? "Pad Mixer" : "Global Mixer", MAPTYPE_TRIGGER);   // 9.79: as designed
-    if (btn(HashId("mxview", page * 4 + v), r, views[v], view == v)) view = v;
+    bool en = !(fxAbove && v == 2);   // 11.16 (as designed): Effects greyed while the effects show above the strips
+    if (btn(HashId("mxview", page * 4 + v), r, views[v], view == v, en) && en) view = v;
   }
   if (fxAbove && view == 2) view = 0;   // (9.80: see above)
   // the channels of this page

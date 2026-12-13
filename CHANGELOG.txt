@@ -1,6 +1,14 @@
 Heist - changelog
 =================
 
+11.16  (12 December 2026)
+
+- Layer / Pad / Global Mixer: the effects now show above the compact strips as soon as the page is tall enough for both, as
+  designed - the stage between the plain strips and the effects over the tall strips was missing. The Effects button is
+  greyed while the effects show above.
+- Mixers: the strips scroll sideways again while the effects show above them (the effects' own scrolling kept
+  setting them back to the start).
+
 11.15  (12 December 2026)
 
 - Browser: Favourite sounds shows a filled star, lined up with the folder icons; the Library's All sounds shows a
