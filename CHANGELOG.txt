@@ -1,6 +1,17 @@
 Heist - changelog
 =================
 
+11.12  (12 December 2026)
+
+- Captions: the tails of g, p and y are no longer cut at 100 % either ("Drag Edits", "Playback").
+- Mixers (tall strips), HEIST and HEIST Dark: the meter's dB scale is dark like the strip's captions and marks every
+  3 dB (3, 6 ... 87), as designed - every 6 dB where the meter is too short for 30 numbers. Other skins unchanged.
+- About: "Heist (c) 2026 HeistAudio", "Made by HeistAudio".
+- Escape closes an open menu without closing the plug-in window.
+- Windows: sharper text at every UI scaling step. The letters are now drawn as classic Windows text draws them -
+  fitted to the pixel grid by the font's own hinting, at whole-pixel sizes, spaced by their own widths - instead of
+  soft outlines at in-between sizes (110 / 120 / 135 % looked blurry next to the design).
+
 11.11  (12 December 2026)
 
 - UI scaling: the small captions (under the Pattern toolbar and elsewhere) no longer lose the tails of g, p and y at

@@ -9088,7 +9088,7 @@ void App::drawPrefs() {
 // in the middle changes every 2 seconds (shown, then a pause); a click or a key closes it
 // (10.53: the pause between lines 0.3 s - 2 s of nothing looked like a blank screen; 10.54: each line 4 s - see AboutPhase)
 void App::drawAbout() {
-  static const char* const kCredits[] = {"Heist (c) 2026 HeistPlugins", "Made by HeistPlugins",
+  static const char* const kCredits[] = {"Heist (c) 2026 HeistAudio", "Made by HeistAudio",
                                          "Text: Wine's Tahoma-compatible fonts (LGPL 2.1+)"};
   const int nCred = (int)(sizeof kCredits / sizeof kCredits[0]);
   const int px = W / 2 - 250;
@@ -16104,12 +16104,16 @@ void App::drawStrip(int x, const Strip& st, int view) {
     Rect mr = thin ? Rect(x + 16, mTop, 46, mh) : Rect(x + 18, mTop, 68, mh);
     chanMeter(mr, *stripRun(st));
     {   // the scale: dB under 0, every 6 (3 ... 87), down the meter's left side
+      // 11.11 (as designed, HEIST / HEIST Dark): every 3 dB (3, 6 ... 87), dark like the strip's captions - where 30
+      // numbers fit; the other skins keep theirs
       int top = mr.y + 8, lh = mr.b() - top;
-      for (int d = 3; d < 90; d += 6) {
+      bool gl = settings.theme == THEME_HEIST || settings.theme == THEME_HEIST_DARK;
+      int step = gl && lh >= 216 ? 3 : 6;
+      for (int d = 3; d < 90; d += step) {
         int yy = top + d * lh / 90;
         char nb[4];
         sprintf(nb, "%d", d);
-        cv.textBox(FONT_CAP, Rect(mr.x - 14, yy - 5, 12, 10), nb, Col.text, ALIGN_RIGHT);
+        cv.textBox(FONT_CAP, Rect(mr.x - 14, yy - 5, 12, 10), nb, gl ? Col.caption : Col.text, ALIGN_RIGHT);
       }
     }
     Rect tr = thin ? Rect(x + 9, fy, 5, Max(20, fb - fy)) : Rect(x + 18, fy, 20, Max(20, fb - fy));
@@ -21134,6 +21138,7 @@ void App::mapRowMenuResult() {
 // 10.37: the same rules as the window's own keys (keyRoute): true = Heist keeps it, false = the host gets it too
 int App::keyRoute(int k) const {
   if (typingNow()) return KEYS_HEIST;
+  if (k == KEY_ESC && ui.menu.open) return KEYS_HEIST;   // 11.12: Esc closes an open menu only - not the host's window too
   if (k == KEY_ESC && panel != PANEL_NONE) return KEYS_HEIST;   // 10.57 (seen on the design: Esc with its Preferences open leaves its window and the panel up): not the host's
   if (settings.keyControls && (k == KEY_UP || k == KEY_DOWN || k == KEY_LEFT || k == KEY_RIGHT)) return KEYS_HEIST;
   if (settings.keyControls && settings.extKeys && (k == KEY_SPACE || k == KEY_ENTER || k == KEY_DELETE)) return KEYS_HEIST;

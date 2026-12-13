@@ -554,8 +554,9 @@ static const u8* Atlas() {
 
 #ifdef _WIN32
 // 10.62: on Windows the text is drawn as designed draws its own - Windows' Tahoma through Direct2D / DirectWrite, grey
-// edges (editor_win.cpp). Each UI size's faces are drawn once, the first time that size shows text; the advances stay the
-// bundled ones (the same font metrics), so nothing moves. When Windows can't (no Tahoma, no Direct2D): the bundled faces.
+// edges (editor_win.cpp). Each UI size's faces are drawn once, the first time that size shows text. 11.12: the advances are
+// the hinted face's whole-pixel ones (advOf); if any are missing, every face keeps the bundled ones. When Windows can't
+// (no Tahoma, no Direct2D): the bundled faces.
 struct SysSheet { bool tried = false, ok = false; u8* px = nullptr; int w = 0; SysGlyph g[FONT_COUNT][191] = {}; };
 static SysSheet* SysFor(int si) {
   static SysSheet sheets[UI_SCALES];
@@ -618,6 +619,15 @@ static u32 GuardInk(const Canvas& cv, Rect pr, u32 c, bool dim) {
   return 0xFF000000 | (out & 0xFFFFFF);
 }
 
+// 11.12: a glyph's advance (px at this UI size) - the system face's own where it has one (hinted text keeps its spacing)
+float Canvas::advOf(int font, int gi) const {
+#ifdef _WIN32
+  const SysSheet* sys = SysFor(si);
+  if (sys && sys->g[font][gi].adv > 0) return sys->g[font][gi].adv;
+#endif
+  return kFontsS[si][font].g[gi].adv;
+}
+
 float Canvas::text(int font, float x, int y, const char* s, u32 c) {
   const FontInfo& f = kFontsS[si][font];
   const u8* atlas = Atlas();
@@ -631,7 +641,7 @@ float Canvas::text(int font, float x, int y, const char* s, u32 c) {
   const bool dim = gTextDim || c == Col.textFaint;
   c = StyleMap(c);
   if (Col.readGuard && *s) {   // 10.23 (Bricks, Arcade): never unreadable on what is behind it
-    float wd = 0; for (const char* q = s; *q;) wd += f.g[GlyphIndex(NextCp(q))].adv;
+    float wd = 0; for (const char* q = s; *q;) wd += advOf(font, GlyphIndex(NextCp(q)));
     int lhp = P((float)lineHeight(font));
     c = GuardInk(*this, Rect((int)pen, py, Max(2, (int)wd), Max(2, lhp)), c, dim);
   }
@@ -653,23 +663,22 @@ float Canvas::text(int font, float x, int y, const char* s, u32 c) {
           if (*src) plotRaw(xx, yy, c, *src);
       }
     }
-    pen += g.adv;
+    pen += advOf(font, gi);
   }
   return (pen - x0) / sc;
 }
 
 float Canvas::textWidth(int font, const char* s) {
-  const FontInfo& f = kFontsS[si][font];
   float w = 0;
-  while (*s) w += f.g[GlyphIndex(NextCp(s))].adv;
+  while (*s) w += advOf(font, GlyphIndex(NextCp(s)));
   return w / sc;
 }
 
 void Canvas::textBox(int font, Rect r, const char* s, u32 c, int align) {
-  // 11.10: above 100 % the scaled faces sit a little lower in their box (their ascent rounds up), so the clip reaches
-  // down by the face's descent - g, p, y were cut in 12 px caption boxes at 125 / 135 / 200 %. 100 % is unchanged.
+  // 11.11: the clip reaches down by the face's descent - the tails of g, p, y were cut in the 12 px caption boxes
+  // ("Drag Edits", "Playback"; at every UI scaling step)
   Rect cr = r;
-  if (sc > 1.001f) cr.h += Fnt(font).desc;
+  cr.h += Fnt(font).desc;
   int lh = lineHeight(font);
   int y = r.y + (r.h - lh) / 2 + (Fnt(font).desc > 2 ? 1 : 0);
   float tw = textWidth(font, s);
@@ -690,7 +699,7 @@ void Canvas::textBox(int font, Rect r, const char* s, u32 c, int align) {
   while (*p && n < 500) {
     const char* q = p;
     unsigned cp = NextCp(q);
-    float aw = kFontsS[si][font].g[GlyphIndex(cp)].adv / sc;
+    float aw = advOf(font, GlyphIndex(cp)) / sc;
     if (w + aw + dw > r.w) break;
     while (p < q) buf[n++] = *p++;
     w += aw;
@@ -1108,6 +1117,11 @@ void Ui::menuClickOutside() {
       menu.open = false;   // click outside: close and swallow the click
       in->pressed[0] = in->pressed[1] = false;
     }
+    // 11.12: Esc closes the open menu (and is used up - the panel or the host behind it does not get it too)
+    int nk = 0;
+    for (int k = 0; k < in->nkeys; k++)
+      if (in->keys[k] == KEY_ESC) menu.open = false; else in->keys[nk++] = in->keys[k];
+    in->nkeys = nk;
   }
 }
 

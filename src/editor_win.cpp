@@ -1204,7 +1204,7 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
   PDW mkDW = (PDW)(void*)GetProcAddress(hw, "DWriteCreateFactory");
   if (!mkD2D || !mkDW) return false;
   ID2D1Factory* d2d = nullptr; IDWriteFactory* dw = nullptr; IDWriteFontCollection* col = nullptr;
-  IDWriteFontFamily* fam = nullptr;
+  IDWriteFontFamily* fam = nullptr; IDWriteRenderingParams* defRp = nullptr; IDWriteRenderingParams* gdiRp = nullptr; bool advMiss = false;
   bool ok = false;
   const int SW = 1024;
   u8* sheet = nullptr; int sheetH = 0, sx = 0, sy = 0, rowH = 0;
@@ -1212,6 +1212,12 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
     if (FAILED(mkD2D(D2D1_FACTORY_TYPE_SINGLE_THREADED, kIID_D2DFactory, nullptr, (void**)&d2d))) break;
     if (FAILED(mkDW(DWRITE_FACTORY_TYPE_SHARED, kIID_DWFactory, (IUnknown**)&dw))) break;
     if (FAILED(dw->GetSystemFontCollection(&col, FALSE))) break;
+    // 11.12: the glyphs drawn as classic Windows text draws them - each one fitted to the pixel grid by the font's own
+    // hinting (GDI classic), grey edges, the system's gamma and contrast - instead of the soft "natural" outlines: small
+    // text was blurry next to classic-drawn plug-ins at 110 / 120 / 135 % (a size between whole pixels made it worse)
+    if (SUCCEEDED(dw->CreateRenderingParams(&defRp)) && defRp)
+      dw->CreateCustomRenderingParams(defRp->GetGamma(), defRp->GetEnhancedContrast(), 0.f, DWRITE_PIXEL_GEOMETRY_FLAT,
+                                      DWRITE_RENDERING_MODE_GDI_CLASSIC, &gdiRp);
     UINT32 idx = 0; BOOL exists = FALSE;
     if (FAILED(col->FindFamilyName(L"Tahoma", &idx, &exists)) || !exists) break;
     if (FAILED(col->GetFontFamily(idx, &fam))) break;
@@ -1225,11 +1231,12 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
         if (FAILED(fam->GetFirstMatchingFont(wt, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font))) break;
         DWRITE_FONT_METRICS fm; font->GetMetrics(&fm);
         if (!fm.designUnitsPerEm) break;
-        const int base = (int)floorf(fm.ascent * px[f] / fm.designUnitsPerEm + 0.5f);   // (the line's baseline, snapped)
-        if (FAILED(dw->CreateTextFormat(L"Tahoma", nullptr, wt, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px[f],
+        const float fpx = gdiRp ? floorf(px[f] + 0.5f) : px[f];   // (11.12: whole pixels - where the hinting is made for)
+        const int base = (int)floorf(fm.ascent * fpx / fm.designUnitsPerEm + 0.5f);   // (the line's baseline, snapped)
+        if (FAILED(dw->CreateTextFormat(L"Tahoma", nullptr, wt, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, fpx,
                                         L"en-us", &tf))) break;
         tf->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        const int cell = (int)ceilf(px[f] * 2.2f) + 8, m = cell / 4, cols = 16, rows = (nGlyphs + cols - 1) / cols;
+        const int cell = (int)ceilf(fpx * 2.2f) + 8, m = cell / 4, cols = 16, rows = (nGlyphs + cols - 1) / cols;
         const int W = cols * cell, H = rows * cell;
         BITMAPINFO bi = {};
         bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H;
@@ -1250,6 +1257,7 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
         if (FAILED(rt->BindDC(dc, &rc))) break;
         rt->BeginDraw();
         rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        if (gdiRp) rt->SetTextRenderingParams(gdiRp);
         D2D1_COLOR_F black = {0, 0, 0, 1}, white = {1, 1, 1, 1};
         rt->Clear(&black);
         if (FAILED(rt->CreateSolidColorBrush(&white, nullptr, &br))) { rt->EndDraw(nullptr, nullptr); break; }
@@ -1258,7 +1266,7 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
           const float cx = (float)(i % cols * cell + m), cy = (float)(i / cols * cell + m);
           WCHAR ch = (WCHAR)cps[i];
           D2D1_RECT_F lr = {cx, cy, cx + cell - m, cy + cell - m};
-          rt->DrawText(&ch, 1, tf, &lr, br, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+          rt->DrawText(&ch, 1, tf, &lr, br, D2D1_DRAW_TEXT_OPTIONS_NONE, gdiRp ? DWRITE_MEASURING_MODE_GDI_CLASSIC : DWRITE_MEASURING_MODE_NATURAL);
         }
         if (FAILED(rt->EndDraw(nullptr, nullptr))) break;
         GdiFlush();
@@ -1296,6 +1304,19 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
           sx += gw + 1; rowH = Max(rowH, gh);
         }
         faceOk = !full;
+        if (faceOk && gdiRp) {   // 11.12: the hinted face's own advances (whole pixels, as classic Windows text spaces them)
+          IDWriteFontFace* ff = nullptr;
+          if (SUCCEEDED(font->CreateFontFace(&ff)) && ff) {
+            for (int i = 0; i < nGlyphs; i++) {
+              UINT32 cp = cps[i]; UINT16 gidx = 0; DWRITE_GLYPH_METRICS gm = {};
+              if (SUCCEEDED(ff->GetGlyphIndices(&cp, 1, &gidx)) &&
+                  SUCCEEDED(ff->GetGdiCompatibleGlyphMetrics(fpx, 1.f, nullptr, FALSE, &gidx, 1, &gm, FALSE)))
+                out[f * nGlyphs + i].adv = floorf(gm.advanceWidth * fpx / fm.designUnitsPerEm + 0.5f);
+              else advMiss = true;
+            }
+            ff->Release();
+          } else advMiss = true;
+        }
       } while (false);
       SafeRelease(br); SafeRelease(rt); SafeRelease(tf); SafeRelease(font);
       if (old) SelectObject(dc, old);
@@ -1303,13 +1324,15 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
       if (dc) DeleteDC(dc);
     }
     if (!faceOk) break;
+    if (advMiss)   // 11.12: one face or glyph without hinted advances -> every face keeps the bundled ones, so spacing matches
+      for (int i = 0; i < nFaces * nGlyphs; i++) out[i].adv = 0;
     // a sanity check: every face's "H" has pixels
     ok = true;
     for (int i = 0; i < nGlyphs; i++)
       if (cps[i] == 'H')
         for (int f = 0; f < nFaces; f++) ok = ok && out[f * nGlyphs + i].w > 0;
   } while (false);
-  SafeRelease(fam); SafeRelease(col); SafeRelease(dw); SafeRelease(d2d);
+  SafeRelease(gdiRp); SafeRelease(defRp); SafeRelease(fam); SafeRelease(col); SafeRelease(dw); SafeRelease(d2d);
   if (!ok) { free(sheet); return false; }
   *sheetOut = sheet; *sheetW = SW;
   return true;

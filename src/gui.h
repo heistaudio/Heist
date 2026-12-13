@@ -6,7 +6,7 @@ static inline const FontInfo& Fnt(int f) { return kFonts[f]; }
 // 10.62 (Windows, editor_win.cpp): the faces drawn with the system's Tahoma (Direct2D / DirectWrite, grey edges), for one
 // UI size: px sizes, bold or not, the bundled ascent (glyphs are placed on its baseline) for each face; nGlyphs code points.
 // Fills out[nFaces][nGlyphs] and a glyph sheet (8-bit coverage, width *sheetW); false: keep the bundled faces.
-struct SysGlyph { short x, y, w, h, ox, oy; };
+struct SysGlyph { short x, y, w, h, ox, oy; float adv = 0; };   // (11.12: adv > 0 - the hinted face's own advance, px)
 bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces, int nGlyphs, const unsigned* cps,
                   SysGlyph* out, u8** sheet, int* sheetW);
 
@@ -111,6 +111,7 @@ struct Canvas {
   ~Canvas() { free(px); free(prev); }
   Rect takeDirty();     // bounding box of pixels changed since the last call (empty if none)
   int takeDirtyBands(Rect* out, int max);   // changed areas as horizontal strips (blit only those)
+  float advOf(int font, int gi) const;   // 11.12: a glyph's advance in px (the system face's, where it is drawn)
   void resize(int logicalW, int logicalH, int scaleIndex = 0, float exactScale = 0);   // exactScale > 0: any size from 100 % (full screen), text from the nearest smaller font set
   void pushClip(Rect r);
   void popClip();
