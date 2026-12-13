@@ -6477,28 +6477,76 @@ static void EraserIcon(Canvas& cv, Rect r, u32 c, u32 bg) {
 
 // 10.64 (the owner's): the 3D padlock and die - the same pictures in every skin, easy to see on any background (10.67, the
 // owner's: the 3D die back - 10.66's flat one undone)
-static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float a) {   // centred on cx, cy; h logical px tall
-  const float w = h * kLockW / kLockH;
-  cv.image(cx - w * 0.5f, cy - h * 0.5f, w, h, kLockImg_1x[closed ? 1 : 0], kLockW, kLockH, kLockImg_3x[closed ? 1 : 0], a);
+// 11.18 (the owner's): a flat padlock and die - solid shapes with the keyhole / pips cut out, in the skin's ink (dark or light, whichever reads on the
+// background under them) - sharp at every UI size. (10.64-11.17: 3D pictures.)
+static void FlatRRect(float (*pt)[2], int& n, float x0, float y0, float x1, float y1, float r) {   // a rounded box's outline
+  const float cxs[4] = {x1 - r, x0 + r, x0 + r, x1 - r}, cys[4] = {y0 + r, y0 + r, y1 - r, y1 - r};
+  for (int k = 0; k < 4; k++)
+    for (int i = 0; i <= 4; i++) {
+      float ang = (k * 90 + i * 22.5f) * 3.14159265f / 180.f;
+      pt[n][0] = cxs[k] + cosf(ang) * r; pt[n][1] = cys[k] - sinf(ang) * r; n++;
+    }
 }
-// a die in r: its face, or rolling (about 0.4 s from d.t: a dip, a tumble through six turned frames, a small bounce on the new
-// face). Returns true while it moves (draw the next frame soon).
+static void LockPic(Canvas& cv, float cx, float cy, float h, bool closed, float a) {   // centred on cx, cy; h logical px tall
+  const float u = h / 16.f, ox = cx - h * 0.5f, oy = cy - h * 0.5f;
+  const int ix = (int)floorf(ox), iy = (int)floorf(oy);
+  const float fx = ox - ix, fy = oy - iy;
+  const u32 bg = PanelAt(cv, (int)ox, (int)oy);
+  const u32 ink = WithA(InkOnShown(cv.pixelAt((int)ox, (int)oy)), (int)(255 * Clamp(a, 0.f, 1.f)));
+  auto P = [&](float (*q)[2], int n) { for (int i = 0; i < n; i++) { q[i][0] = fx + q[i][0] * u; q[i][1] = fy + q[i][1] * u; } };
+  // the shackle (open: swung up to the right, one leg free) - two 1 px rings side by side: 1.5 px, as designed
+  const float scx = closed ? 8.f : 11.5f, scy = closed ? 5.4f : 4.6f;
+  for (int pass = 0; pass < 2; pass++) {
+    const float sr = 3.5f - pass * 0.5f;
+    float sh[16][2]; int ns = 0;
+    sh[ns][0] = scx - sr; sh[ns][1] = closed ? 7.6f : scy; ns++;
+    for (int i = 0; i <= 12; i++) { float ang = 3.14159265f * (1.f - i / 12.f); sh[ns][0] = scx + cosf(ang) * sr; sh[ns][1] = scy - sinf(ang) * sr; ns++; }
+    sh[ns][0] = scx + sr; sh[ns][1] = 7.6f; ns++;
+    P(sh, ns); IconPath(cv, ix, iy, sh, ns, false, ink);
+  }
+  float bd[24][2]; int nb = 0;   // the body: solid, the keyhole cut out of it
+  FlatRRect(bd, nb, 2.5f, 7.f, 13.5f, 15.2f, 1.6f);
+  P(bd, nb); IconFill(cv, ix, iy, bd, nb, ink);
+  float kh[12][2];
+  for (int i = 0; i < 12; i++) { float ang = i * 6.2831853f / 12; kh[i][0] = 8.f + cosf(ang) * 1.0f; kh[i][1] = 10.2f + sinf(ang) * 1.0f; }
+  P(kh, 12); IconFill(cv, ix, iy, kh, 12, bg);
+  float sl[4][2] = {{7.55f, 10.6f}, {8.45f, 10.6f}, {8.45f, 13.f}, {7.55f, 13.f}};
+  P(sl, 4); IconFill(cv, ix, iy, sl, 4, bg);
+}
+// a die in r: its face, or rolling (about 0.4 s from d.t: a dip, a tumble through faces, a small bounce on the new face).
+// Returns true while it moves (draw the next frame soon).
 static bool DiePic(Canvas& cv, Rect r, int px, bool bar, DieRoll& d, float a, bool hover) {
-  const u32* s1 = bar ? &kDieBar_1x[0][0] : &kDieRow_1x[0][0];
-  const u32* s3 = bar ? &kDieBar_3x[0][0] : &kDieRow_3x[0][0];
-  const int n1 = px * px, n3 = n1 * 9;
+  (void)bar;
   const double e = d.t >= 0 ? NowSeconds() - d.t : 1e9;
-  int fr = Clamp((int)d.face, 1, 6) - 1;
+  int face = Clamp((int)d.face, 1, 6);
   float sz = (float)Min(px, Min(r.w, r.h)), lift = 0.f;
   bool moving = e >= 0 && e < 0.40;
   if (moving) {
-    if (e < 0.06) { fr = Clamp((int)d.from, 1, 6) - 1; sz *= 0.9f; }
-    else if (e < 0.30) { fr = 6 + Clamp((int)((e - 0.06) / 0.04), 0, 5); lift = sinf((float)((e - 0.06) / 0.24) * kPi) * sz * 0.15f; }
+    if (e < 0.06) { face = Clamp((int)d.from, 1, 6); sz *= 0.9f; }
+    else if (e < 0.30) { face = 1 + ((int)((e - 0.06) / 0.04) + d.from) % 6; lift = sinf((float)((e - 0.06) / 0.24) * kPi) * sz * 0.15f; }
     else sz *= 1.08f;
   } else if (hover) sz *= 1.08f;
-  const float x = r.x + (r.w - sz) * 0.5f, y = r.y + (r.h - sz) * 0.5f - lift;
+  const float x = r.x + (r.w - sz) * 0.5f, y = r.y + (r.h - sz) * 0.5f - lift, u = sz / 16.f;
+  const u32 bg = PanelAt(cv, r.x, r.y);
+  const u32 ink = WithA(InkOnShown(cv.pixelAt(r.x, r.y)), (int)(255 * Clamp(a, 0.f, 1.f)));
+  const int ix = (int)floorf(x), iy = (int)floorf(y);
+  const float fx = x - ix, fy = y - iy;
   cv.pushClip(r);
-  cv.image(x, y, sz, sz, s1 + fr * n1, px, px, s3 + fr * n3, a);
+  float bd[24][2]; int nb = 0;   // solid, the pips cut out of it
+  FlatRRect(bd, nb, 1.2f, 1.2f, 14.8f, 14.8f, 2.8f);
+  for (int i = 0; i < nb; i++) { bd[i][0] = fx + bd[i][0] * u; bd[i][1] = fy + bd[i][1] * u; }
+  IconFill(cv, ix, iy, bd, nb, ink);
+  static const float L = 4.6f, M = 8.f, H = 11.4f;
+  static const float pips[6][6][2] = {{{M, M}}, {{L, L}, {H, H}}, {{L, L}, {M, M}, {H, H}}, {{L, L}, {H, L}, {L, H}, {H, H}},
+                                      {{L, L}, {H, L}, {M, M}, {L, H}, {H, H}}, {{L, L}, {H, L}, {L, M}, {H, M}, {L, H}, {H, H}}};
+  for (int k = 0; k < face; k++) {
+    float c[12][2];
+    for (int i = 0; i < 12; i++) {
+      float ang = i * 6.2831853f / 12;
+      c[i][0] = fx + (pips[face - 1][k][0] + cosf(ang) * 1.45f) * u; c[i][1] = fy + (pips[face - 1][k][1] + sinf(ang) * 1.45f) * u;
+    }
+    IconFill(cv, ix, iy, c, 12, bg);
+  }
   cv.popClip();
   return moving;
 }

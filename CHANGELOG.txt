@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.18  (12 December 2026)
+
+- Pattern rows, pads and the pad toolbar: the padlock and the die are flat - a solid padlock with its keyhole cut out and a
+  solid die with its pips cut out, in the skin's dark or light ink - and sharp at every UI size. The die still rolls; the
+  open lock and a locked row's die are still faded.
+
 11.17  (12 December 2026)
 
 - Browser: no hover look - the sidebar, the file list, its headings and the path bar no longer change under the mouse, as
