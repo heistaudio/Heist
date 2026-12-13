@@ -1,6 +1,14 @@
 Heist - changelog
 =================
 
+11.14  (12 December 2026)
+
+- Windows: lighter, cleaner text. The letters' edges now blend evenly from the text colour into the panel, as designed;
+  before, Windows' own contrast boost made them darker, so the letters looked heavier and bolder.
+- Browser: the section arrows are black and as tall as the capitals, as designed.
+- Browser: the folder, drive, home and desktop icons are redrawn to the design's shapes and line weights.
+- Browser: Favourite sounds has a star icon and the Library a books icon, so they no longer look alike.
+
 11.13  (12 December 2026)
 
 - Mixers (tall strips), HEIST and HEIST Dark: the meter's dB scale marks every 3 dB only where each number has room;

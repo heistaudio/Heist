@@ -3863,36 +3863,90 @@ static void FileIconStrokes(Canvas& cv, int kind, int x, int y, u32 c) {
       cv.plot(ix + mx, iy + my, c, v);
     }
 }
+// 11.14: the outline icons' strokes with each pixel's exact share - a bar (its area) or a slanted 1 px stroke (8 x 8
+// samples) - so a stroke on a pixel edge is two even half-grey columns, as designed (the general shapes' edges are softer)
+static void IconBar(Canvas& cv, float x0, float y0, float x1, float y1, u32 c) {
+  x0 = (x0 + cv.tx) * cv.sc; x1 = (x1 + cv.tx) * cv.sc; y0 = (y0 + cv.ty) * cv.sc; y1 = (y1 + cv.ty) * cv.sc;
+  int ix0 = Max((int)floorf(x0), cv.clip.x), ix1 = Min((int)ceilf(x1), cv.clip.r());
+  int iy0 = Max((int)floorf(y0), cv.clip.y), iy1 = Min((int)ceilf(y1), cv.clip.b());
+  for (int py = iy0; py < iy1; py++) {
+    float fy = Min(y1, py + 1.f) - Max(y0, (float)py);
+    for (int px_ = ix0; px_ < ix1; px_++) {
+      float fx = Min(x1, px_ + 1.f) - Max(x0, (float)px_);
+      int cov = (int)lroundf(fx * fy * 255.f);
+      if (cov > 0) cv.plot(px_, py, c, Min(cov, 255));
+    }
+  }
+}
+static void IconStroke(Canvas& cv, float ax, float ay, float bx, float by, u32 c) {   // 1 px wide, square ends
+  ax = (ax + cv.tx) * cv.sc; bx = (bx + cv.tx) * cv.sc; ay = (ay + cv.ty) * cv.sc; by = (by + cv.ty) * cv.sc;
+  float dx = bx - ax, dy = by - ay, len = sqrtf(dx * dx + dy * dy);
+  if (len < 1e-3f) return;
+  float ux = dx / len, uy = dy / len, hw = 0.5f * cv.sc;
+  int ix0 = Max((int)floorf(Min(ax, bx) - hw), cv.clip.x), ix1 = Min((int)ceilf(Max(ax, bx) + hw), cv.clip.r());
+  int iy0 = Max((int)floorf(Min(ay, by) - hw), cv.clip.y), iy1 = Min((int)ceilf(Max(ay, by) + hw), cv.clip.b());
+  for (int py = iy0; py < iy1; py++)
+    for (int px_ = ix0; px_ < ix1; px_++) {
+      int n = 0;
+      for (int sy = 0; sy < 8; sy++)
+        for (int sx = 0; sx < 8; sx++) {
+          float qx = px_ + (sx + 0.5f) / 8.f - ax, qy = py + (sy + 0.5f) / 8.f - ay;
+          float along = qx * ux + qy * uy, across = qx * uy - qy * ux;
+          if (along >= 0 && along <= len && across >= -hw && across <= hw) n++;
+        }
+      if (n) cv.plot(px_, py, c, n * 255 / 64);
+    }
+}
 static void OutlineIcon(Canvas& cv, int kind, int x, int y, u32 c) {
   auto hl = [&](int x0, int x1, int yy) { cv.fill(Rect(x + x0, y + yy, x1 - x0 + 1, 1), c); };
   auto vl = [&](int xx, int y0, int y1) { cv.fill(Rect(x + xx, y + y0, 1, y1 - y0 + 1), c); };
+  auto R = [&](float x0, float y0, float x1, float y1) { IconBar(cv, x + x0, y + y0, x + x1, y + y1, c); };   // (11.14)
+  auto S = [&](float ax, float ay, float bx, float by) { IconStroke(cv, x + ax, y + ay, x + bx, y + by, c); };
   switch (kind) {
+    // 11.14 (as designed, measured on Windows at 100 %): the folder, drive, home and desktop outlines - 1 px strokes, the
+    // upright ones centred on a pixel edge (two half-grey columns, a lighter line), the level ones on a pixel row
     case 0:   // folder: a tab, then a body that narrows a little towards the bottom
-      hl(2, 5, 1); vl(2, 1, 4); cv.line(x + 5.f, y + 1.f, x + 6.f, y + 3.f, 1.f, c); hl(6, 17, 3); vl(17, 3, 4);
-      hl(1, 18, 5);
-      cv.line(x + 1.1f, y + 6.f, x + 2.f, y + 15.6f, 1.f, c); cv.line(x + 17.9f, y + 6.f, x + 17.f, y + 15.6f, 1.f, c);
-      hl(2, 17, 16);
+      R(2.5f, 1, 3.5f, 5); R(3.f, 1, 6.8f, 2); S(6.3f, 1.5f, 6.9f, 3.3f);
+      R(7.f, 3, 18.f, 4); R(17.5f, 3, 18.5f, 5);
+      R(1.5f, 5, 19.5f, 6);
+      S(2.12f, 6.f, 2.88f, 16.f); S(18.88f, 6.f, 18.12f, 16.f);
+      R(2.5f, 16, 18.5f, 17);
       break;
     case 1:   // drive
-      hl(5, 16, 1); cv.line(x + 5.f, y + 1.f, x + 2.f, y + 12.f, 1.f, c); cv.line(x + 16.f, y + 1.f, x + 19.f, y + 12.f, 1.f, c);
-      hl(2, 19, 12); vl(2, 12, 16); vl(19, 12, 16); hl(2, 19, 16); hl(14, 15, 14);
+      R(5.33f, 1, 15.67f, 2);
+      S(5.77f, 2.f, 2.43f, 12.f); S(15.23f, 2.f, 18.57f, 12.f);
+      R(1.67f, 12, 19.33f, 13); R(1.5f, 13, 2.5f, 16); R(18.5f, 13, 19.5f, 16); R(1.78f, 16, 19.22f, 17);
+      R(14.55f, 14, 16.45f, 15);
       break;
     case 2:   // home (the plug-in's own folder)
-      cv.line(x + 1.f, y + 6.f, x + 10.f, y + 0.5f, 1.f, c); cv.line(x + 10.f, y + 0.5f, x + 20.f, y + 6.f, 1.f, c);
-      vl(15, 1, 4); vl(16, 1, 4);
-      vl(1, 6, 18); vl(20, 6, 18); hl(1, 20, 18);
-      hl(4, 8, 8); hl(4, 8, 11); vl(4, 8, 11); vl(8, 8, 11);
-      hl(12, 16, 10); vl(12, 10, 17); vl(16, 10, 17);
+      S(1.f, 5.3f, 10.5f, 0.4f); S(10.5f, 0.4f, 20.f, 5.3f);
+      R(13.55f, 0, 15.45f, 4);
+      R(0.5f, 5, 1.5f, 17); R(19.5f, 5, 20.5f, 17); R(0.5f, 17, 20.5f, 18);
+      R(4.f, 7, 8.f, 8); R(4.f, 10, 8.f, 11); R(3.5f, 7, 4.5f, 11); R(7.5f, 7, 8.5f, 11);
+      R(12.f, 9, 16.f, 10); R(11.5f, 9, 12.5f, 17); R(15.5f, 9, 16.5f, 17);
       break;
     case 3:   // desktop (a monitor)
-      hl(2, 19, 1); vl(2, 1, 13); vl(19, 1, 13); hl(2, 8, 13); hl(13, 19, 13);
-      vl(8, 13, 15); vl(13, 13, 15); cv.fill(Rect(x + 4, y + 16, 14, 2), c);
+      R(1.5f, 1, 19.5f, 2); R(1.5f, 2, 2.5f, 13); R(18.5f, 2, 19.5f, 13);
+      R(1.5f, 13, 8.5f, 14); R(12.5f, 13, 19.5f, 14);
+      R(7.5f, 14, 8.5f, 16); R(12.5f, 14, 13.5f, 16);
+      R(3.5f, 16, 17.5f, 18);
       break;
-    case 6:   // 9.17 Library: three stacked trays
-      hl(4, 17, 2); vl(4, 2, 4); vl(17, 2, 4);
-      hl(2, 19, 6); vl(2, 6, 9); vl(19, 6, 9);
-      hl(1, 20, 11); vl(1, 11, 17); vl(20, 11, 17); hl(1, 20, 17); hl(7, 14, 14);
+    case 6:   // 9.17 Library (11.14: books on a shelf - its own look, apart from the folders and Favourites)
+      R(2.5f, 3, 3.5f, 16); R(6.5f, 3, 7.5f, 16); R(2.5f, 3, 7.5f, 4); R(2.5f, 7, 7.5f, 8);
+      R(7.5f, 1, 8.5f, 16); R(11.5f, 1, 12.5f, 16); R(7.5f, 1, 12.5f, 2); R(7.5f, 5, 12.5f, 6);
+      S(13.f, 15.5f, 16.2f, 3.4f); S(16.2f, 3.4f, 19.6f, 4.3f);
+      S(19.6f, 4.3f, 16.6f, 15.5f);
+      R(1.5f, 16, 20.5f, 17);
       break;
+    case 11: {   // 11.14 Favourite sounds: a star
+      float pt[10][2];
+      for (int i = 0; i < 10; i++) {
+        float a = i * 3.14159265f / 5, rr = (i & 1) ? 3.6f : 8.4f;
+        pt[i][0] = x + 10.5f + sinf(a) * rr; pt[i][1] = y + 9.4f - cosf(a) * rr;
+      }
+      for (int i = 0; i < 10; i++) IconStroke(cv, pt[i][0], pt[i][1], pt[(i + 1) % 10][0], pt[(i + 1) % 10][1], c);
+      break;
+    }
     case 7:   // a plus
       cv.fill(Rect(x + 6, y + 9, 10, 2), c); cv.fill(Rect(x + 10, y + 5, 2, 10), c);
       break;
@@ -5472,7 +5526,7 @@ void App::drawBrowserMain() {
   for (int i = 0; i < places.n && ni < 60; i++)
     if (places[i].icon == 1) items[ni++] = {places[i].path.c(), places[i].path.c(), 1, 0, 2};
   items[ni++] = {"Favourites", "", -1, 4};
-  if (settings.favSounds.n) items[ni++] = {"Favourite sounds", kFavSounds, 6, 0, 4};   // 9.21
+  if (settings.favSounds.n) items[ni++] = {"Favourite sounds", kFavSounds, 11, 0, 4};   // 9.21
   static Vec<Str> favNames, ssNames, ssPaths, slNames, slPaths;
   favNames.clear(); ssNames.clear(); ssPaths.clear(); slNames.clear(); slPaths.clear();
   for (int i = 0; i < places.n; i++) if (places[i].icon == 3) favNames.push(favName(places[i].path.c()));
@@ -5567,9 +5621,13 @@ void App::drawBrowserMain() {
     int x0 = LX - treeScrollX;
     if (items[i].icon < 0) {   // a section: a triangle (down = open, right = closed) that opens / closes it, then its name
       bool shut = treeShut[section & 7];
-      float tx = x0 + 8.f, tyc = ty + 11.5f;
-      if (shut) cv.tri(tx + 1.f, tyc - 4.5f, tx + 1.f, tyc + 4.5f, tx + 7.f, tyc, dark);
-      else cv.tri(tx - 0.5f, tyc - 3.f, tx + 8.5f, tyc - 3.f, tx + 4.f, tyc + 3.5f, dark);
+      float tyc = ty + 11.5f;
+      // 11.14 (as designed, measured on Windows at 100 %): 8 px wide, 8 tall, as tall as the capitals, black on the light
+      // skins (the text colour on the dark ones)
+      u32 triC = ((dark >> 16 & 255) + (dark >> 8 & 255) + (dark & 255)) < 3 * 110 ? 0xFF000000 : dark;
+      (void)tyc;
+      if (shut) cv.tri(x0 + 8.2f, ty + 6.f, x0 + 8.2f, ty + 14.06f, x0 + 12.23f, ty + 10.03f, triC);
+      else cv.tri(x0 + 7.19f, ty + 6.f, x0 + 15.25f, ty + 6.f, x0 + 11.22f, ty + 14.06f, triC);
       Rect tri(x0 + 2, ty, 18, RH);
       if (ui.mouseIn(tri.intersect(tree))) { hint = shut ? "Show this section" : "Hide this section"; if (in.pressed[0]) { treeShut[section & 7] = !shut; in.pressed[0] = false; } }
       cv.text(FONT_NORMAL, x0 + 23.f, ty + 3, items[i].name, h && items[i].header <= 2 ? HoverInk() : dark);
@@ -5639,7 +5697,7 @@ void App::drawBrowserMain() {
         static const char* ra[1] = {"Rescan every pack"};
         libMenuRoot = -1;
         ui.openMenu(HashId("br.libroot"), in.mx, in.my, ra, 1);
-      } else if (items[i].header == 0 && items[i].icon != 6 && *items[i].path) folderMenu(items[i].path, in.mx, in.my);
+      } else if (items[i].header == 0 && items[i].icon != 6 && items[i].icon != 11 && *items[i].path) folderMenu(items[i].path, in.mx, in.my);
     }
   }
   cv.popClip();

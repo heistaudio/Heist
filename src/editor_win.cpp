@@ -1215,9 +1215,11 @@ bool DrawSysFaces(const float* px, const bool* bold, const int* asc, int nFaces,
     // 11.12: the glyphs drawn as classic Windows text draws them - each one fitted to the pixel grid by the font's own
     // hinting (GDI classic), grey edges, the system's gamma and contrast - instead of the soft "natural" outlines: small
     // text was blurry next to classic-drawn plug-ins at 110 / 120 / 135 % (a size between whole pixels made it worse)
+    // 11.14 (as designed, measured on Windows at 100 %): the edges blend straight from the text colour to the panel in
+    // even steps - gamma 1, no contrast boost. The system's gamma and contrast pushed the edge pixels darker: heavier,
+    // bolder-looking letters than the design's
     if (SUCCEEDED(dw->CreateRenderingParams(&defRp)) && defRp)
-      dw->CreateCustomRenderingParams(defRp->GetGamma(), defRp->GetEnhancedContrast(), 0.f, DWRITE_PIXEL_GEOMETRY_FLAT,
-                                      DWRITE_RENDERING_MODE_GDI_CLASSIC, &gdiRp);
+      dw->CreateCustomRenderingParams(1.f, 0.f, 0.f, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_GDI_CLASSIC, &gdiRp);
     UINT32 idx = 0; BOOL exists = FALSE;
     if (FAILED(col->FindFamilyName(L"Tahoma", &idx, &exists)) || !exists) break;
     if (FAILED(col->GetFontFamily(idx, &fam))) break;
