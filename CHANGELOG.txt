@@ -1,6 +1,10 @@
 Heist - changelog
 =================
 
+11.26  (13 December 2026)
+
+- HEIST Dark is the skin a new install starts with (it was Midnight). A skin you picked yourself is kept.
+
 11.25  (13 December 2026)
 
 - Pattern: new events take the velocity last set (by the velocity lane or a Drag Edits velocity drag) instead of always
