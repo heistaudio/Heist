@@ -898,7 +898,7 @@ void DrawIcon(Canvas* cv, int icon, float x, float y, float s, u32 c) {
       cv->tri(cx + 0.5f * u, cy - 7.5f * u, cx + 0.5f * u, cy - 2.5f * u, cx + 4.5f * u, cy - 5 * u, c);
       break;
     case ICON_GEAR:
-      if (cv->sc != 1.f) { cv->gear(cx, cy, 2.7f * u, 4.7f * u, 7.4f * u, 1.35f * u, 8, c); break; }   // (11.21: other sizes - one smooth shape)
+      { cv->gear(cx, cy, 2.7f * u, 4.7f * u, 7.4f * u, 1.35f * u, 8, c); break; }   // (11.21: other sizes - one smooth shape)
       for (int i = 0; i < 8; i++) {
         float a = i * kPi / 4;
         cv->line(cx + sinf(a) * 4 * u, cy - cosf(a) * 4 * u, cx + sinf(a) * 6.5f * u, cy - cosf(a) * 6.5f * u, 2.2f * u, c);

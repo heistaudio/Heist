@@ -845,7 +845,7 @@ static void GBox(Canvas& cv, Rect r, u32 c, u32 bg) {
   if (Col.decor == DECOR_BRICKS) { BricksTile(cv, r, c); return; }
   if (Col.decor == DECOR_HEAT) { HeatTile(cv, r, c); return; }
   if (r.w < 3 || r.h < 3) { cv.fill(r, c); return; }
-  if (cv.between()) { cv.rrect(r, 1.75f, c); (void)bg; return; }   // (11.22: between sizes its corners round and smooth - a cut pixel came out 1 or 2 px)
+  cv.rrect(r, 1.75f, c); (void)bg; return;   // (11.23: smooth round corners at every size - 11.22 between sizes; the cut pixel looked jagged at 100 % too)
   cv.fill(Rect(r.x + 1, r.y, r.w - 2, 1), c);
   cv.fill(Rect(r.x, r.y + 1, r.w, r.h - 2), c);
   cv.fill(Rect(r.x + 1, r.b() - 1, r.w - 2, 1), c);
@@ -1078,7 +1078,7 @@ static bool gDdRun = false;   // 9.75: the next drop-down shows its whole text, 
 // 11.21: the classic's little pictures built pixel by pixel (the dropdowns' arrow, the + and -) are its 100 % pixels; at any
 // other UI size they're drawn as shapes - stretched rows made a lumpy staircase (the design draws them smooth there)
 static void DdArrow(Canvas& cv, float tx, float ty, u32 c) {
-  if (cv.sc == 1.f) {
+  if (false) {   // (11.23: smooth at every size)
     const int x = (int)tx, y = (int)ty;
     cv.fill(Rect(x, y, 7, 1), c); cv.fill(Rect(x + 1, y + 1, 5, 1), c); cv.fill(Rect(x + 1, y + 2, 5, 1), c);
     cv.fill(Rect(x + 2, y + 3, 3, 1), c); cv.fill(Rect(x + 3, y + 4, 1, 2), c);
@@ -3231,7 +3231,7 @@ static void TrIcon(Canvas& cv, int kind, Rect r, u32 c, u32 bg) {
     }
     case 6: {   // gear with a small menu triangle
       float gx = 11.f, gy = 12.5f;
-      if (cv.sc != 1.f) { cv.gear(r.x + gx - 0.5f, r.y + gy - 0.5f, 2.3f, 4.3f, 6.1f, 1.2f, 8, c); e.tri(16.5f, 15.5f, 20.5f, 15.5f, 18.5f, 19.f, c); break; }   // (11.22)
+      { cv.gear(r.x + gx - 0.5f, r.y + gy - 0.5f, 2.3f, 4.3f, 6.1f, 1.2f, 8, c); e.tri(16.5f, 15.5f, 20.5f, 15.5f, 18.5f, 19.f, c); break; }   // (11.22)
       for (int k = 0; k < 8; k++) {
         float an = k * kPi * 0.25f;
         e.line(gx + sinf(an) * 3.f, gy - cosf(an) * 3.f, gx + sinf(an) * 4.9f, gy - cosf(an) * 4.9f, 2.3f, c);
@@ -5480,7 +5480,7 @@ static void StarMark(Canvas& cv, float cx, float cy, float r, u32 c) {
 static void GearBox(Canvas& cv, Rect gear, bool hot, u32 mid, u32 bg) {
   GBox(cv, gear, hot ? MixColor(mid, 0xFFFFFFFF, 0.08f) : mid, bg);
   EdgePen e{cv, (float)gear.x, (float)gear.y + 1};
-  if (cv.sc != 1.f) {   // (11.22: other sizes - one smooth gear)
+  {   // (11.23: one smooth gear at every size)
     cv.gear(gear.x + 8.5f, gear.y + 10.5f, 1.7f, 3.5f, 5.5f, 1.15f, 8, Col.btnInk);
     e.tri(14.f, 14.5f, 18.f, 14.5f, 16.f, 17.f, Col.btnInk);
     return;
@@ -7696,7 +7696,7 @@ void App::drawPadBankIn() {
       if (ui.mouseIn(gr) && in.pressed[0]) padGearMenu(gr.x, gr.b() + 2);
       {
         EdgePen ep{cv, (float)gr.x, (float)gr.y + 1};
-        if (cv.sc != 1.f) cv.gear(gr.x + 8.5f, gr.y + 10.5f, 1.7f, 3.5f, 5.5f, 1.15f, 8, Col.icon);   // (11.22: other sizes - one smooth gear)
+        if (true) cv.gear(gr.x + 8.5f, gr.y + 10.5f, 1.7f, 3.5f, 5.5f, 1.15f, 8, Col.icon);   // (11.23: one smooth gear at every size)
         else {
         for (int k = 0; k < 8; k++) {
           float an = k * kPi * 0.25f;
@@ -8128,7 +8128,7 @@ void App::drawPatternToolbar() {
   bool uh = ui.mouseIn(up), dh = ui.mouseIn(dn);
   if (Col.hstyle) {   // one box: the number on a lighter part, + and - stacked at the right
     GBox(cv, Rect(370, y, 53, h), Col.raised, Col.toolbarBg);
-    if (cv.between()) {   // (11.22: between sizes its left corners round, as the box's)
+    if (true) {   // (11.23: its left corners round, as the box's)
       const u32 fc = sh || ui.active == idSteps ? MixColor(Col.raised, 0xFFFFFFFF, 0.14f) : FieldBg();
       cv.rrect(sb, 1.75f, fc);
       cv.fill(Rect(sb.x + sb.w / 2, y, sb.w - sb.w / 2, h), fc);
@@ -8710,7 +8710,7 @@ void App::drawPatKeys(int x0, int y0) {
             u32 dc = isCur ? StyleFixed(0xFFFFFFFF, 0xFFFFFFFF) : filled ? StyleFixed(0xFF2A2A2A, 0xFF2A2A2A) : StyleFixed(0xFFC0C0C0, 0xFFC0C0C0);
             if (Col.decor == DECOR_ARCADE && !isCur) dc = filled ? 0xFFFFC400 : 0xFFA9ADB8;   // (Arcade: a pattern with events - a yellow dot)
             if (!isCur && cv1 > 0.f) dc = MixColor(dc, StyleFixed(0xFFFFFFFF, 0xFFFFFFFF), cv1);   // (the key going out: its dot too)
-            if (cv.sc != 1.f) cv.circle(r.x + 7.f, r.y + 10.f, 3.f, dc);   // (11.22: other sizes a round dot)
+            if (true) cv.circle(r.x + 7.f, r.y + 10.f, 3.f, dc);   // (11.23: a round dot at every size)
             else { cv.fill(Rect(r.x + 5, r.y + 7, 4, 6), dc);
             cv.fill(Rect(r.x + 4, r.y + 8, 6, 4), dc); }
           }
@@ -10898,7 +10898,7 @@ static void NoteBar(Canvas& cv, Rect r, int vel, int shift, int alpha = 255) {
   if (alpha < 255) c = WithA(c, alpha);
   if (r.w < 3) { cv.fill(r, c); return; }   // 10.15 (as designed): a narrow step's event is a plain tick (128 steps: 2 px)
   if (Col.decor == DECOR_BRICKS && alpha >= 255) { BricksNote(cv, r, c); return; }
-  if (cv.between()) cv.rrect(r, 1.75f, c);   // (11.22: between sizes smooth round corners)
+  if (true) cv.rrect(r, 1.75f, c);   // (11.23: smooth round corners at every size)
   else {
   cv.fill(Rect(r.x + 1, r.y, r.w - 2, 1), c);
   cv.fill(Rect(r.x, r.y + 1, r.w, r.h - 2), c);
@@ -11845,14 +11845,14 @@ void App::drawGrid() {
       const u32 dk = Col.decor == DECOR_BRICKS ? Col.inkLight : StyleFixed(0xFF1A1A1A, 0xFF282E2D);   // (10.25, Bricks: light on the mid baseplate)
       u32 mc = lv >= 1.f ? Col.accent : lv <= 0.f ? dk : MixColor(dk, Col.accent, lv);
       if (single) {
-        if (cv.sc == 1.f) for (int k = 0; k < 8; k++) cv.fill(Rect(SX + SW + 8 - mw[k], y + 2 + k, mw[k], 1), mc);
+        if (false) for (int k = 0; k < 8; k++) cv.fill(Rect(SX + SW + 8 - mw[k], y + 2 + k, mw[k], 1), mc);
         else cv.tri(SX + SW + 8.f, y + 2.f, SX + SW + 8.f, y + 10.f, SX + SW + 3.f, y + 6.f, mc);   // (11.21: a shape at other sizes)
       } else {   // 9.74 (as designed): a track with its own length has the arrow at its end
         int ax = P.trackLen[pad] && tl < L ? colX(tl, L) : SX + SW;
         if (ax <= SX + SW && ax >= SX) {   // (9.77: not over the names when the view is scrolled past the track's end)
           static const int bw[9] = {1, 2, 4, 5, 6, 5, 4, 2, 1};   // (9.80, as designed: 9 rows, in the row's middle)
           const int ay = y + Max(0, (RH - 9) / 2);
-          if (cv.sc == 1.f) for (int k = 0; k < 9; k++) cv.fill(Rect(ax + 8 - bw[k], ay + k, bw[k], 1), mc);
+          if (false) for (int k = 0; k < 9; k++) cv.fill(Rect(ax + 8 - bw[k], ay + k, bw[k], 1), mc);
           else cv.tri(ax + 8.f, (float)ay, ax + 8.f, ay + 9.f, ax + 2.f, ay + 4.5f, mc);
         }
       }
@@ -12130,7 +12130,7 @@ void App::drawGrid() {
     int tx = SX + SW + 11, ty0 = GRID_Y + 2, th0 = Max(0, (single ? 323 + gExtH : NAV_Y - 30) - ty0);   // (10.41: none left in a short window)
     int th = maxScroll > 0 ? Max(16, th0 * viewH / Max(1, contentH)) : th0;
     int ty = ty0 + (maxScroll > 0 ? (th0 - th) * rowScroll / maxScroll : 0);
-    if (th0 >= 16 && cv.sc != 1.f) cv.rrect((float)tx, (float)ty, 8.f, th - 2.f, 2.f, Col.navThumb);   // (11.21: between sizes a smooth thumb)
+    if (th0 >= 16) cv.rrect((float)tx, (float)ty, 8.f, th - 2.f, 2.f, Col.navThumb);   // (11.21: between sizes a smooth thumb)
     else if (th0 >= 16) {
     cv.fill(Rect(tx + 1, ty, 6, 1), Col.navThumb);
     cv.fill(Rect(tx, ty + 1, 8, th - 5), Col.navThumb);
@@ -18509,7 +18509,7 @@ void App::drawSong() {
       cv.fill(Rect(x, gy + RULER, 1, gh - RULER), 0xFFFF4B3A);
       ArcadePlayArrow(cv, x, gy, gy + RULER, gx - 20, gx + gw + 20);
     } else {
-    if (cv.sc == 1.f) { for (int k = 0; k < 4; k++) cv.fill(Rect(x - 5 + k, gy + k, 9 - 2 * k, 1), 0xFF1A1A1A);
+    if (false) { for (int k = 0; k < 4; k++) cv.fill(Rect(x - 5 + k, gy + k, 9 - 2 * k, 1), 0xFF1A1A1A);
     cv.fill(Rect(x - 1, gy + 4, 2, 1), 0xFF1A1A1A); }
     else cv.tri(x - 5.f, (float)gy, x + 4.f, (float)gy, x - 0.5f, gy + 5.f, 0xFF1A1A1A);   // (11.21: between sizes a smooth arrow)
     cv.fill(Rect(x, gy + 5, 1, RULER - 5), 0xFF1A1A1A);
@@ -18906,7 +18906,7 @@ void App::drawSong() {
       cv.popClip();
     } else {
     cv.fill(Rect(x, y + LANE / 2 - 1, 1, LANE - LANE / 2), 0xFF000000);
-    if (cv.sc == 1.f) for (int k = 0; k < 3; k++) cv.fill(Rect(x, y + LANE - 4 + k, 2 + k, 1), 0xFF000000);
+    if (false) for (int k = 0; k < 3; k++) cv.fill(Rect(x, y + LANE - 4 + k, 2 + k, 1), 0xFF000000);
     else cv.tri((float)x, y + LANE - 5.f, (float)x, y + LANE - 1.f, x + 4.5f, y + LANE - 1.f, 0xFF000000);
     }
   }
@@ -18995,7 +18995,7 @@ void App::drawSong() {
       if (Col.decor == DECOR_BRICKS) BricksKey(cv, kr, k == cur ? Col.accent : k == hk ? MixColor(Col.raised, 0xFFD6D6D6, 0.3f) : Col.raised, k == cur ? 2 : filled ? 1 : 0); else {
       GBox(cv, kr, k == hk ? MixColor(Col.raised, 0xFFFFFFFF, 0.1f) : Col.raised, PanelAt(cv, kr.x, kr.y));
       u32 dc = k == cur ? 0xFF5F8EB6 : (filled ? Col.topBg : 0xFFC0C0C0);
-      if (cv.sc != 1.f) cv.circle(kr.x + 7.f, kr.y + 10.f, 3.f, dc);   // (11.22: other sizes a round dot, as the pattern keys)
+      if (true) cv.circle(kr.x + 7.f, kr.y + 10.f, 3.f, dc);   // (11.22: other sizes a round dot, as the pattern keys)
       else { cv.fill(Rect(kr.x + 5, kr.y + 7, 4, 6), dc);
       cv.fill(Rect(kr.x + 4, kr.y + 8, 6, 4), dc); }
       }
@@ -21377,7 +21377,7 @@ void App::drawMapping() {
       cv.textBox(FONT_SMALL, Rect(tc.x + 3, y, tc.w - 26, 20), tn, rt);
       cv.fill(Rect(tc.r() - 20, y, 1, rowP), MixColor(Col.panel, 0xFF000000, 0.55f));
       int ax = tc.r() - 13, ay = y + 6;
-      if (cv.sc == 1.f) for (int j = 0; j < 4; j++) cv.fill(Rect(ax + j, ay + 2 * j, 7 - 2 * j, 2 - (j == 3 ? 1 : 0)), rt);
+      if (false) for (int j = 0; j < 4; j++) cv.fill(Rect(ax + j, ay + 2 * j, 7 - 2 * j, 2 - (j == 3 ? 1 : 0)), rt);
       else cv.tri((float)ax, (float)ay, ax + 7.f, (float)ay, ax + 3.5f, ay + 7.f, rt);
       if (ui.mouseIn(tc) && in.pressed[0]) {
         ui.openMenu(tid, tc.x, tc.b() + 1, kMapTypes, MAPTYPE_COUNT, k);

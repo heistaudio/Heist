@@ -1,6 +1,12 @@
 Heist - changelog
 =================
 
+11.23  (13 December 2026)
+
+- The smooth shapes from 11.21 / 11.22 now show at 100 % (and 200 %) too: buttons' and pattern events' round corners,
+  the pattern keys' round dots, the drop-down and row arrows, the grid scroll thumb, the song play position and the gears.
+  At 100 % they were still the old stepped pixels.
+
 11.22  (13 December 2026)
 
 - UI scaling between whole sizes, the rest of the rough spots:
